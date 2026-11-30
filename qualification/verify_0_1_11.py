@@ -26,7 +26,7 @@ MANUALS = {
     "scr/manuals/2026-09-28_elevenlabs_tool_manual_ru.html": 31,
     "scr/manuals/2026-10-05_docx_import_tool_manual_ru.html": 11,
 }
-RAW_BASE = "https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/"
+RAW_BASE = "https://github.com/Logutin/reaper-reapack-neurocast-tools/raw/"
 
 
 def validate_payload():

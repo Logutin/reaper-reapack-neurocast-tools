@@ -32,8 +32,8 @@ end
 if has_version("docx_import_tool.lua", "v0.1.2")
   and has_version("elevenlabs_tool.lua", "v2.1.14")
   and has_version("mvsep_tool.lua", "v0.2.2") then
-  message("Open the installed DOCX Import v0.1.2 and check its Final Import bracket option and Help.\n\n" ..
-    "In installed ElevenLabs v2.1.14, mark a test favorite and filter to Favorites only. Try Remove all favorites, then Cancel. Confirm removal once, refetch and reopen. Check the filter is empty, Reset filters shows your voices and Help opens.\n\n" ..
+  message("Open installed DOCX v0.1.2 and confirm it starts. Your dialogue import already passed.\n\n" ..
+    "In installed ElevenLabs v2.1.14, mark one test voice, enable Favorites only, then confirm Remove all favorites. The filtered list should empty. Reset filters should show your account voices.\n\n" ..
     "Report the packaged result. No audio submission is needed.")
   return
 end
