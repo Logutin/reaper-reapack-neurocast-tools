@@ -6,9 +6,9 @@
   <meta name="color-scheme" content="light">
   <meta name="description" content="Русское офлайн-руководство по DOCX Import: документ, столбцы, персонажи, таймкоды, дорожки, предварительная проверка и импорт текстовых айтемов в REAPER.">
   <meta name="manual-script" content="docx_import_tool.lua">
-  <meta name="manual-script-version" content="v0.1.1">
-  <meta name="manual-source-snapshot" content="2026-10-05">
-  <meta name="manual-revision" content="v1">
+  <meta name="manual-script-version" content="v0.1.2">
+  <meta name="manual-source-snapshot" content="2026-12-01">
+  <meta name="manual-revision" content="v1.1">
   <meta name="manual-status" content="awaiting-owner-review">
   <title>DOCX Import — Рабочее руководство</title>
   <style>
@@ -93,7 +93,7 @@
   <main class="main" id="manual-start">
     <div class="topline">Neurocast Tools / DOCX Import</div>
     <h1>DOCX Import · Рабочее руководство</h1>
-    <p class="draft-note">Руководство v1 для проверки владельцем · скрипт v0.1.1 · состояние исходников на 05.10.2026. После обновления скрипта сведения могут устареть. Содержание сверено с кодом; новое выполнение импорта в REAPER при подготовке руководства не проверялось.</p>
+    <p class="draft-note">Исходная версия скрипта v0.1.2 от 01.12.2026 добавляет замену скобок в репликах. Владелец проверил эту настройку в REAPER и принял результат 01.12.2026. Снимки от 05.10.2026 показывают предыдущую версию. После обновления скрипта сведения могут устареть.</p>
 
     <section id="manual-overview" aria-labelledby="manual-overview-title">
       <h2 id="manual-overview-title">Как пользоваться руководством</h2>
@@ -429,6 +429,8 @@
     <section id="import-settings" aria-labelledby="import-settings-title">
       <h2 id="import-settings-title">06 · Настроить импорт</h2>
       <p>После «Финального взгляда» откройте раздел <code class="ui" data-ui="Final Import">Финальный импорт</code> (Final Import). Проверьте все значения: программа может восстановить настройки предыдущего запуска. Любое изменение настроек импорта требует новой предварительной проверки.</p>
+      <p>В обеих схемах можно включить <code class="ui" data-ui="Replace parentheses with square brackets in dialogue">Заменять круглые скобки квадратными в репликах</code> (Replace parentheses with square brackets in dialogue). Например, <code>(тихо) Привет!</code> попадёт в заметки как <code>[тихо] Привет!</code>. Скрипт заменяет каждую скобку в тексте реплики, включая непарные. Имена персонажей и дорожек сохраняют исходное написание. Флажок изначально снят, выбор сохраняется при перезапуске.</p>
+      <p>После изменения флажка повторите предварительную проверку и проверьте текст заметки в плане. При импорте скрипт запишет этот текст в новые айтемы. Исходный документ Word останется в первоначальном виде. На снимках настроек ниже показана v0.1.1. Для иллюстрации этой опции ожидается новый снимок.</p>
       <h3 id="import-character-tracks">Схема B · отдельная дорожка для персонажа</h3>
       <p>В «Схема импорта» выберите «Схема B: своя дорожка для каждого персонажа». Итоговое имя персонажа становится именем дорожки; заметки айтема содержат реплику. Реплики АННЫ и БОРИСА из примера окажутся на дорожках <code>АННА</code> и <code>БОРИС</code>.</p>
       <div class="table-wrap"><table>
@@ -677,12 +679,13 @@
     "workflow": "docx_import_tool_manual",
     "title": "DOCX Import - Russian operator manual",
     "language": "ru",
-    "manual_revision": "v1",
-    "script_version": "v0.1.1",
-    "source_snapshot_date": "2026-10-05",
+    "manual_revision": "v1.1",
+    "script_version": "v0.1.2",
+    "source_snapshot_date": "2026-12-01",
     "authored_date": "2026-10-05",
-    "source_commit": "c0f5111da5f467b0152f11356356ccfd50bf171a",
-    "source_state": "Working-tree v0.1.1 based on clean main matching origin/main at c0f5111da5f467b0152f11356356ccfd50bf171a. Approved follow-up adds offline Help only; import workflow and duration defaults are preserved. Hashes describe this source snapshot, not the base commit.",
+    "source_commit": "d832fab6d92dea8f17e0d1499e7602b80ee8ce24",
+    "source_state": "Working-tree v0.1.2 based on d832fab. Chapter 06 covers the optional conversion of dialogue parentheses in both layouts.",
+    "source_hash_policy": "SHA-256 of source bytes normalized to LF.",
     "output": "2026-10-05_docx_import_tool_manual_ru.html",
     "status": "awaiting-owner-review",
     "audience": "Russian-speaking REAPER operators who are new to DOCX Import",
@@ -691,7 +694,7 @@
     "sources": [
         {
             "path": "scr/docx_import_tool.lua",
-            "sha256": "1c72a7ff329be9e622955de0747e0bbd75e1cf2009776e12133eed4a2180a677"
+            "sha256": "fb31285165e6d837131d598a3c64e0a196cb9c4357b6ded0eca3067c22e09764"
         },
         {
             "path": "scr/modules-neurocast/Parse.lua",
@@ -699,19 +702,19 @@
         },
         {
             "path": "scr/modules-neurocast/ReaperX_import_Dialogue.lua",
-            "sha256": "25b93afddf37b6c92194940c1c9d235725a20485db460ea45a7a14aa86ea665d"
+            "sha256": "ac6f4f3c6f2cbd49fccd555f4d9211a7b86023ff017ac469a68f674168824b04"
         },
         {
             "path": "scr/modules-neurocast/docx_dialogue_parser.lua",
-            "sha256": "04c7f7908951d69c3bbff4530cc292cbb23b751625222ff07df5415aaa26dbeb"
+            "sha256": "bc466a9a4a64870b1f502a58601473f10d4e407cc695a4c2b259c7feefdbf34b"
         },
         {
             "path": "scr/modules-neurocast/docx_import_tool_languages.lua",
-            "sha256": "733d1a76979d6c873460ee6571d977e90142dcfb6a1adb8c23d6f0440f20857b"
+            "sha256": "7b8f5f59c113e182375c3fed3e1b94ad673cea5eee81bb24bd591b8b7fff520e"
         },
         {
             "path": "scr/modules-neurocast/offline_manual.lua",
-            "sha256": "deff81185dc17a3c8027467b6fb13ba81eabc769132a773aac05defd96a81e82"
+            "sha256": "ad986d8e48c502d4f60fccf420d82d0f549c40ff2a94e898a2bf4dd70d727f2c"
         }
     ],
     "sections": [
@@ -1464,22 +1467,23 @@
         "Runtime apply failures can leave partial project changes; the failed Undo block is available but there is no automatic rollback."
     ],
     "verification": {
-        "source_inspection": "completed-2026-10-05",
+        "source_inspection": "Dialogue conversion, preview, item-note writing, preferences and localization reviewed 2026-12-01; earlier chapter evidence is dated 2026-10-05.",
+        "bracket_option": "Owner live-tested and approved v0.1.2 dialogue conversion on 2026-12-01. Updated settings illustration pending. Capture the checkbox and a preflight note with converted brackets.",
         "html_structure": "passed-2026-10-05 screenshot revision: strict UTF-8, balanced HTML/SVG, 122 unique IDs, 22 internal links, all accessibility/checkbox/vector references, manifest JSON, 94 exact UI labels and six source hashes; zero external rendering dependencies",
         "browser_visual": "blocked: in-app browser security policy rejected the local file URL; no workaround or alternate browser surface used",
         "responsive_visual": "pending-owner-review; responsive CSS source-inspected only",
         "print_visual": "pending-owner-review; print CSS source-inspected only",
         "owner_content_acceptance": "pending",
-        "new_live_reaper_observation": "none",
+        "new_live_reaper_observation": "Owner reported that the DOCX changes passed in live REAPER and approved v0.1.2 dialogue conversion on 2026-12-01.",
         "existing_owner_evidence": "docs/testing_and_verification.md#neurocast-tools-014-packaged-windows-acceptance-2026-09-11: owner-reported packaged DOCX startup, import and Undo; not a new agent-observed test or whole-manual acceptance",
-        "platform_limits": "No new Windows/macOS REAPER workflow qualification. Browser preview validates manual layout only.",
+        "platform_limits": "Owner reported a live pass for dialogue conversion. The platform and individual layout cases were not specified.",
         "help_headless": "passed-2026-10-05: DOCX 12 groups and ElevenLabs 11 groups with real helper/controller/header and OS/ImGui doubles; import parity and localization preservation; no applications opened",
         "screenshot_integrity": "passed-2026-10-05: eleven embedded PNG payloads byte-identical to owner originals; hashes, dimensions, numbering, eleven viewports, 36 bounded rectangles and separate non-overlapping numbered badges checked; ten omitted captures inventoried",
         "screenshot_annotation_visual": "passed-2026-10-05: eleven standalone SVG figures rendered locally with PyMuPDF and visually inspected. Image offsets, gutters and targets corrected; explicit vector framing covers renderer clipping differences. No browser used; full HTML responsive/print layout pending owner browser review.",
         "owner_screenshot_evidence": "Owner-provided Windows captures show v0.1.1 Help present, mapping/cast/timecode/settings/preflight states, a displayed post-import result and available Undo menu entry. They do not show Help opening, actual Undo execution or item-note verification; no new live agent observation."
     },
     "help_integration": "implemented-in-source-v0.1.1; live REAPER opening and layout pending owner check",
-    "release_status": "source-only review v1; no packaging or publication",
+    "release_status": "The owner approved v0.1.2 dialogue conversion in live REAPER on 2026-12-01. The 0.1.11 release candidate includes v0.1.2. The previous 0.1.10 package shipped DOCX v0.1.1.",
     "screenshot_inventory": {
         "source_directory": "C:\\Users\\Slava\\Pictures\\Screenshots",
         "selection_date": "2026-10-05",

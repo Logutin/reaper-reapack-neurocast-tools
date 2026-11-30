@@ -1,14 +1,14 @@
-status: published_limited_internal_verified
+status: candidate_awaiting_packaged_check
 schema_version: 1
 package:
   display_name: Neurocast Tools
   slug: Neurocast_Tools
-  version: 0.1.10
+  version: 0.1.11
   architecture: one_metapackage
   installable: true
 source:
   repository: https://github.com/Logutin/auphonic-mt
-  commit: fa51860c858df0c810d3d124899ec709c54216b3
+  commit: 1ed1a1b3453bcaab2f511e8a4a52756635ab1637
   tracked_lua_count: 63
   tracked_lua_policy: Pinned source clean-filter bytes; changed Lua exact; unchanged historical payload bytes preserved.
 local_windows_release_inputs:
@@ -67,8 +67,8 @@ payload:
   - darwin64
   - darwin-arm64
   role: support_file
-  size_bytes: 3323211
-  sha256: d0a0f0ca59308c1e1f12f825f7352af44e17f8a69ada6f5c1301d729b48a58ae
+  size_bytes: 3327085
+  sha256: b7199f6ab27ce661f55ea3f13d2c4238b272e3a7b94dfa67cd51001302637590
 - source: auphonic-mt:scr/manuals/2026-10-05_docx_import_tool_manual_ru.html
   destination: Neurocast_Tools/manuals/2026-10-05_docx_import_tool_manual_ru.html
   platforms:
@@ -76,8 +76,8 @@ payload:
   - darwin64
   - darwin-arm64
   role: support_file
-  size_bytes: 1862686
-  sha256: 017e9476b1b4c041cfc98b33b9298cdfb02b0184c67dacbc7dbb004b9d4848d9
+  size_bytes: 1864510
+  sha256: d370d7fae4c3dcd32b7f9d9b8ac02e1e4bc11a4ff2466836925f5d9d34863697
 - source: auphonic-mt:scr/automix_tool.lua
   destination: Neurocast_Tools/automix_tool.lua
   platforms:

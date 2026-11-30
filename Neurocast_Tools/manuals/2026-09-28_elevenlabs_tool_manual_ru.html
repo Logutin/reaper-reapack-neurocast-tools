@@ -6,10 +6,10 @@
   <meta name="color-scheme" content="light">
   <meta name="description" content="Offline Russian operator manual for ElevenLabs Tool: Settings, project preparation, Voice Library, Account Voices, IVC, Voice Design, TTS, STS, jobs, results, errors and REAPER commands.">
   <meta name="manual-script" content="elevenlabs_tool.lua">
-  <meta name="manual-script-version" content="v2.1.12">
+  <meta name="manual-script-version" content="v2.1.14">
   <meta name="manual-sts-source-snapshot" content="2026-10-09">
-  <meta name="manual-source-snapshot" content="2026-11-11">
-  <meta name="manual-revision-date" content="2026-11-12">
+  <meta name="manual-source-snapshot" content="2026-12-01">
+  <meta name="manual-revision-date" content="2026-12-01">
   <meta name="manual-status" content="draft-awaiting-owner-review">
   <title>ElevenLabs Tool — Рабочее руководство</title>
   <style>
@@ -126,7 +126,7 @@
   <main class="main" id="manual-start">
     <div class="topline"><span>Neurocast Tools / ElevenLabs Tool</span><button class="print" id="print-button" type="button" hidden>Печать</button></div>
     <h1>ElevenLabs Tool · Рабочее руководство</h1>
-    <p class="draft-note">Структура согласована · все главы написаны, согласование продолжается · скрипт v2.1.7 · правила выделения для STS обновлены: 09.10.2026; остальные снимки глав: 28.09.2026. После обновления скрипта сведения могут устареть.</p>
+    <p class="draft-note">Версия v2.1.14 от 01.12.2026 добавляет очистку избранных голосов в главе 04. Владелец положительно оценил избранное в v2.1.13. Проверка новой кнопки в REAPER ожидается. Снимки в главе сделаны 28.09.2026. После обновления скрипта сведения могут устареть.</p>
     <section id="manual-overview" aria-labelledby="manual-overview-title">
       <h2 id="manual-overview-title">Как пользоваться руководством</h2>
       <p>Кнопка <code class="ui">Помощь</code> (<code class="ui">Help</code> при английском интерфейсе) справа в верхней строке главного окна открывает это руководство в приложении для HTML-файлов. Руководство на русском языке, хранится вместе со скриптом и доступно без интернета и входа в аккаунт. Его также можно открыть вручную из папки <code>manuals</code> рядом со скриптом. Кнопка появляется, только если руководство найдено при запуске скрипта; после восстановления файла перезапустите скрипт.</p>
@@ -518,6 +518,7 @@
         <strong>Содержание</strong>
         <ul>
           <li><a href="#account-voices-find">Найти и выбрать голос</a></li>
+          <li><a href="#account-voices-favorites">Добавить голос в избранное или убрать из списка</a></li>
           <li><a href="#account-voices-details">Прочитать сведения о голосе</a></li>
           <li><a href="#account-voices-preview">Прослушать образец</a></li>
           <li><a href="#account-voices-copy">Использовать имя в проекте</a></li>
@@ -574,6 +575,12 @@
         </tbody>
       </table></div>
       <p class="note">Фильтры применяются сразу. После изменения фильтра, поискового текста или сброса заново выберите голос в списке: прежний выбор снимается, его образец останавливается.</p>
+      <h3 id="account-voices-favorites">Избранные голоса</h3>
+      <p>В списке голосов аккаунта выберите голос и включите <code class="ui">Избранный голос</code> (Favorite voice) под кнопками прослушивания и копирования. Отметка сохраняется по идентификатору голоса в этой установке REAPER и доступна в других проектах и после перезапуска. У двух голосов с одинаковым именем отметки независимы.</p>
+      <p>Включите фильтр <code class="ui">Только избранные</code> (Favorites only) рядом со сбросом фильтров и откройте список. Фильтр изначально выключен и учитывает текущий поиск, язык и остальные условия. Если список пуст, сбросьте фильтры, выберите голос и отметьте его. Чтобы убрать голос из избранного, снимите флажок <code class="ui">Избранный голос</code>. При включённом фильтре строка исчезнет, а сам голос останется в аккаунте. Сброс фильтров снова показывает весь каталог и сохраняет отметки.</p>
+      <p>Если вам назначили другой аккаунт ElevenLabs, нажмите <code class="ui">Refetch voices</code> и дождитесь завершения загрузки. У общего для двух аккаунтов голоса с тем же идентификатором отметка сохранится. Голос, доступный только в прежнем аккаунте, исчезнет из списка. Если вернуться к прежнему аккаунту, его отметка снова появится. Одно и то же имя у голосов с разными идентификаторами не переносит отметку.</p>
+      <p>Чтобы очистить избранное во всей этой установке REAPER, нажмите <code class="ui">Убрать все голоса из избранного</code> (Remove all favorites) под фильтрами и подтвердите действие. Будут сняты и отметки голосов из прежних аккаунтов, даже если список пуст или включён поиск. Кнопка <code class="ui">Отмена</code> (Cancel) сохраняет отметки. После очистки сбросьте фильтры, чтобы увидеть все доступные голоса. Состав аккаунта ElevenLabs при этом сохраняется.</p>
+      <p>Если REAPER сообщает об ошибке сохранения, проверьте права на запись настроек REAPER и повторите действие. На прежних снимках главы видны основные фильтры. Снимок двух новых флажков ожидается.</p>
       <p>Если нужный голос пропал из списка, нажмите <code class="ui">Reset filters</code> и повторите поиск по имени. Голос с незаполненным языком или полом может не попасть под соответствующий фильтр.</p>
 
       <h3 id="account-voices-details">Прочитать сведения о голосе</h3>
@@ -1501,9 +1508,9 @@
   "workflow": "elevenlabs_tool_manual",
   "language": "ru",
   "title": "ElevenLabs Tool - foundations, existing voices, TTS, STS, voice acquisition/creation and REAPER commands",
-  "source_snapshot_date": "2026-11-11",
+  "source_snapshot_date": "2026-12-01",
   "authored_date": "2026-09-27",
-  "script_version": "v2.1.12",
+  "script_version": "v2.1.14",
   "source_commit": null,
   "help_revision": {
     "date": "2026-09-29",
@@ -1559,6 +1566,7 @@
     "preparation-fast",
     "plan-account-voices",
     "account-voices-find",
+    "account-voices-favorites",
     "account-voices-details",
     "account-voices-preview",
     "account-voices-copy",
@@ -1678,10 +1686,11 @@
       "verification_limits": "No acoustic assessment, generated TTS/STS, project media edits or project save. No deliberate network faults, recovery/retry, duplicate-name rejection, Reset, volume change, autoplay-setting change or macOS test. Those instructions are source-derived. Provider billing and backend request counts were not audited. A red telemetry indicator was intermittently visible; it was not investigated. No HTML browser preview."
     },
     "account_voices": {
-      "script_version": "v2.1.3",
-      "source_commit": "051f48170df732ae5c66398720a88455fc6728af",
-      "source_snapshot_date": "2026-09-28",
-      "manual_status": "Owner approved Chapter 04 on 2026-09-28. Preserve its accepted wording and figures; approval does not expand live workflow evidence.",
+      "script_version": "v2.1.14",
+      "source_base_commit": "d832fab6d92dea8f17e0d1499e7602b80ee8ce24",
+      "source_snapshot_date": "2026-12-01",
+      "manual_status": "Earlier chapter approved 2026-09-28. Owner reported v2.1.13 favorites worked. Bulk removal in v2.1.14 awaits an owner live check.",
+      "favorites_evidence": "Headless tests cover exact-ID storage, rename, reassignment, filtering, cancellation, global clear from an empty or filtered catalog, reopen and visible write failures. Request an updated illustration showing the favorites controls and bulk removal.",
       "source_evidence": "Active Account Voices filters, local text search, selection reset, metadata, shared preview, copy actual name, and separate catalog/model refresh controls; current Russian localization inspected. No new backend contract claims.",
       "screenshot_evidence": "Three owner-provided PNGs show library voice details, IVC details with green preview control, and a text-filtered open voice list. Screenshot state is evidence only for the captured UI, not independent verification of preceding actions or audio quality.",
       "verification_limits": "No Computer Use, new captures, provider requests, clipboard changes, track renaming, project edits, or saves in this pass. Filtering, reset, volume, refresh and error instructions are source-inspected; no new live workflow, acoustic, network-fault or macOS validation. No full HTML browser preview."
@@ -1820,10 +1829,10 @@
   "sts_screenshot_policy": "Original owner-provided PNG and authorized agent-captured JPEG bytes are embedded unchanged. Screenshot 14 and Screenshot 15 show the current v2.1.3 STS controls through clipped SVG viewports. Red arrows and numbers are separate SVG overlays. Other screenshots retain their original provenance. Current numbering includes the TTS chapter and the preceding Chapter 03, Chapter 04, Chapter 05 and Chapter 06 figures. Rejection and duplicate-voice-dialog instructions are based on active source.",
   "screenshot_numbering": "All 28 figures numbered in current document order. Stable figure IDs and original capture filenames retained. Captions, accessible titles, cross-references and manifest numbers agree; callout numbers remain local to their figure.",
   "editorial_policy": "Russian operator instructions explain what to do and why. Use exact UI labels for navigation; explain technical UI terms through their user-visible purpose. Keep implementation details in English technical metadata. Preserve owner-approved wording and screenshot originals. Show keyboard shortcuts for both Windows and Mac. Order shared foundations before everyday processing and optional voice acquisition/creation. Cross-links may lead to a later workflow; that does not make the workflow a prerequisite.",
-  "revised_date": "2026-11-12",
-  "source_base_commit": "49ef8535efa44dd8e49ad20e124fed7809d7dc51",
-  "source_state": "Runtime v2.1.12 unchanged from 49ef853; owner source pass on November 11 and packaged production pass on November 12. Documentation-only correction removes obsolete development-only wording. Candidate 0.1.10 remains pending final public-feed authorization; missing illustrations deferred. Historical chapter evidence preserved.",
-  "source_sha256": "bee7a75f34d01d334e7cfc5c94f5bce9a03ad3fb17755a61a1b111bcaffe0fce",
+  "revised_date": "2026-12-01",
+  "source_base_commit": "d832fab6d92dea8f17e0d1499e7602b80ee8ce24",
+  "source_state": "Working-tree v2.1.14 adds confirmed bulk removal to local Account Voices favorites. Owner reported v2.1.13 favorites worked. The 0.1.11 release candidate includes v2.1.14. The previous 0.1.10 package shipped v2.1.12. Bulk removal awaits owner live testing.",
+  "source_sha256": "ffe27c6f12230af6f78e6ded3aac1a07f44a337a63f12778ea61060284c4a7b5",
   "pending_screenshots": [
     {
       "id": "tts-pronunciation-capture",
@@ -2308,7 +2317,7 @@
       "section_id": "plan-account-voices",
       "title": "Голоса аккаунта · Account Voices",
       "group": "Работа с готовыми голосами",
-      "content_status": "owner-approved"
+      "content_status": "Bulk removal instructions awaiting owner review; previous chapter approved 2026-09-28"
     },
     {
       "number": 5,

@@ -1208,7 +1208,7 @@ if ... == "__voice_library_add_controller_headless" then
 end
 
 local r = assert(reaper, "Reaper API not found. This script must be run within Reaper.")
-local SCRIPT_VERSION = "v2.1.12"
+local SCRIPT_VERSION = "v2.1.14"
 local TOOLSET_VERSION = SCRIPT_VERSION
 
 local active_locale = "eng"
@@ -1767,6 +1767,7 @@ local S = {
   el_voice_selection_cleared_by_filter = false,
   el_voice_combo_open = false,
   el_voice_filters = VoiceCatalog.empty_filters(),
+  el_voice_favorites_only = false,
   el_voice_language_search = "",
   voice_choice_by_name = {},
   voice_resolver = nil,
@@ -3088,6 +3089,7 @@ function Eleven.notify_voice_library_account_changed()
   Eleven.stop_voice_preview("voice_library")
   S.el_voice_library_account_generation = S.el_voice_library_account_generation + 1
   S.el_voice_filters = VoiceCatalog.empty_filters()
+  S.el_voice_favorites_only = false
   S.el_voice_language_search = ""
   S.el_voice_selected_id = ""
   S.el_voice_selection_cleared_by_filter = false
@@ -5877,6 +5879,53 @@ do --some API helpers (ElevenLabs, OpenAI) and curl somehow
     S.status_text = t("Models request submitted.")
   end
 
+  local function favorite_storage_key(voice_id)
+    -- Hex preserves case-sensitive provider IDs even with case-insensitive INI keys.
+    return "favorite_voice_" .. voice_id:gsub(".", function(byte)
+      return string.format("%02x", string.byte(byte))
+    end)
+  end
+
+  local favorite_list_key = "favorite_voices_list_id"
+
+  local function favorite_list_id()
+    -- Before the first bulk clear, keep the "1" markers saved by v2.1.13.
+    return Util.extstate_get(extstate_sections_keys.EXT_SECTION_for_UI_state, favorite_list_key) or "1"
+  end
+
+  local function save_favorite_setting(key, value)
+    local favorite_section = extstate_sections_keys.EXT_SECTION_for_UI_state
+    local ok
+    if value then
+      ok = Util.extstate_set(favorite_section, key, value, true)
+    else
+      ok = Util.extstate_delete(favorite_section, key, true)
+    end
+    if not ok or Util.extstate_get(favorite_section, key) ~= value then
+      S.el_voice_favorite_error = t("Could not save favorites. Check that REAPER can write its settings and try again.")
+      return false
+    end
+    S.el_voice_favorite_error = nil
+    return true
+  end
+
+  function Eleven.set_account_voice_favorite(voice, favorite)
+    if not save_favorite_setting(favorite_storage_key(voice.id), favorite and favorite_list_id() or nil) then
+      return false
+    end
+    voice.is_favorite = favorite
+    return true
+  end
+
+  function Eleven.remove_all_account_voice_favorites()
+    -- One persistent write clears every mark, including IDs absent from this catalog.
+    if not save_favorite_setting(favorite_list_key, r.genGuid("")) then return false end
+    for _, voice in ipairs(S.el_voices and S.el_voices.voices or {}) do
+      voice.is_favorite = false
+    end
+    return true
+  end
+
   function Eleven.commit_el_voice_catalog(catalog)
     if type(catalog) ~= "table" or type(catalog.by_id) ~= "table" then
       return false, t("Voice catalog is invalid.")
@@ -5884,6 +5933,11 @@ do --some API helpers (ElevenLabs, OpenAI) and curl somehow
     S.pronunciation_catalog_generation = S.el_voice_library_account_generation
     local previous_selected_id = tostring(S.el_voice_selected_id or "")
     local selected_id_before_commit = previous_selected_id
+    local favorite_section = extstate_sections_keys.EXT_SECTION_for_UI_state
+    local list_id = favorite_list_id()
+    for _, voice in ipairs(catalog.voices) do
+      voice.is_favorite = Util.extstate_get(favorite_section, favorite_storage_key(voice.id)) == list_id
+    end
     S.el_voices = catalog
     local previous_filters = S.el_voice_filters or VoiceCatalog.empty_filters()
     local reconciled_filters = VoiceCatalog.reconcile_filters(catalog, previous_filters)
@@ -5909,9 +5963,10 @@ do --some API helpers (ElevenLabs, OpenAI) and curl somehow
     end
     if S.el_voice_selection_cleared_by_filter then
       S.el_voice_selected_id = ""
-    elseif previous_selected_id ~= "" and catalog.by_id[previous_selected_id] then
+    elseif catalog.by_id[previous_selected_id] and
+           (not S.el_voice_favorites_only or catalog.by_id[previous_selected_id].is_favorite) then
       S.el_voice_selected_id = previous_selected_id
-    elseif catalog.voices[1] then
+    elseif not S.el_voice_favorites_only and catalog.voices[1] then
       S.el_voice_selected_id = catalog.voices[1].id
     else
       S.el_voice_selected_id = ""
@@ -13200,22 +13255,50 @@ local function account_voice_render_filters(catalog)
     account_voice_filter_value
   )
 
-  local has_filters = VoiceCatalog.has_active_filters(filters)
+  local changed, favorites_only = ImGui.Checkbox(ctx, t("Favorites only"), S.el_voice_favorites_only)
+  if changed then
+    S.el_voice_favorites_only = favorites_only
+    account_voice_clear_selection_for_filter_change()
+  end
+  ImGui.SameLine(ctx)
+  local has_filters = S.el_voice_favorites_only or VoiceCatalog.has_active_filters(filters)
   local has_text_filter = ImGui.TextFilter_IsActive and ImGui.TextFilter_IsActive(filter) or false
   if not has_filters and not has_text_filter then ImGui.BeginDisabled(ctx, true) end
   if UI.button_clicked("reset_account_voice_filters", t("Reset filters")) then
     S.el_voice_filters = VoiceCatalog.empty_filters()
+    S.el_voice_favorites_only = false
     S.el_voice_language_search = ""
     ImGui.TextFilter_Clear(filter)
     account_voice_clear_selection_for_filter_change()
   end
   if not has_filters and not has_text_filter then ImGui.EndDisabled(ctx) end
+
+  local remove_label = t("Remove all favorites")
+  local popup_id = remove_label .. "###remove_all_account_voice_favorites"
+  local remove_clicked = UI.button_clicked("remove_all_account_voice_favorites", remove_label)
+  if remove_clicked then ImGui.OpenPopup(ctx, popup_id) end
+  UI.center_next_modal_in_current_window(ctx, remove_clicked, "account_voice_favorites")
+  if ImGui.BeginPopupModal(ctx, popup_id, nil, ImGui.WindowFlags_AlwaysAutoResize) then
+    ImGui.TextWrapped(ctx, t("Clear favorites from all accounts in this REAPER installation?"))
+    if UI.button_clicked("cancel_remove_all_account_voice_favorites", t("Cancel"), 0) then
+      ImGui.CloseCurrentPopup(ctx)
+    end
+    ImGui.SameLine(ctx)
+    if UI.button_clicked("confirm_remove_all_account_voice_favorites", remove_label, 0) then
+      if Eleven.remove_all_account_voice_favorites() and S.el_voice_favorites_only then
+        account_voice_clear_selection_for_filter_change()
+      end
+      ImGui.CloseCurrentPopup(ctx)
+    end
+    ImGui.EndPopup(ctx)
+  end
 end
 
 local function account_voice_filtered_rows(voices)
   local matched = {}
   for _, voice in ipairs(voices or {}) do
-    if VoiceCatalog.matches_filters(voice, S.el_voice_filters) and
+    if (not S.el_voice_favorites_only or voice.is_favorite) and
+       VoiceCatalog.matches_filters(voice, S.el_voice_filters) and
        ImGui.TextFilter_PassFilter(filter, voice.search_text or voice.name) then
       table.insert(matched, voice)
     end
@@ -13663,7 +13746,7 @@ local function GuiLoop()
       if not has_voice_catalog then
         Eleven.stop_voice_preview("account_voices")
         S.el_voice_selected_id = ""
-      elseif not S.el_voice_selection_cleared_by_filter and
+      elseif not S.el_voice_favorites_only and not S.el_voice_selection_cleared_by_filter and
              not (voice_catalog.by_id and voice_catalog.by_id[S.el_voice_selected_id]) then
         S.el_voice_selected_id = voices[1].id
       end
@@ -13671,6 +13754,9 @@ local function GuiLoop()
       account_voice_render_filters(voice_catalog)
       UI.render_voice_preview_volume("account_voices")
       local matched = account_voice_filtered_rows(voices)
+      if has_voice_catalog and S.el_voice_favorites_only and #matched == 0 then
+        UI.ui_info(t("No favorites match. Reset filters to see all account voices."))
+      end
 
       ImGui.Text(ctx, string.format(t("Voices list [%d]:"), #matched))
       ImGui.SameLine(ctx)
@@ -13755,6 +13841,18 @@ local function GuiLoop()
       end
       if not can_copy_voice then ImGui.EndDisabled(ctx) end
 
+      if selected_voice then
+        local favorite_changed, favorite = ImGui.Checkbox(ctx, t("Favorite voice"), selected_voice.is_favorite == true)
+        if favorite_changed and Eleven.set_account_voice_favorite(selected_voice, favorite) then
+          if S.el_voice_favorites_only and not favorite then
+            account_voice_clear_selection_for_filter_change()
+            selected_voice = nil
+          end
+        end
+      end
+      if S.el_voice_favorite_error then
+        ImGui.TextWrapped(ctx, S.el_voice_favorite_error)
+      end
       account_voice_render_selected_details(selected_voice)
 
       local catalog_fetch_disabled = Jobs.network_busy()

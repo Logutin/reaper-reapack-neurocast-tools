@@ -14,6 +14,14 @@ Install/update through the repository
 [index.xml](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml).
 ReaImGui remains an external prerequisite; package minimum remains REAPER 7.72+.
 
+## 0.1.11 candidate
+
+The next limited-internal package contains DOCX v0.1.2 dialogue bracket
+conversion and ElevenLabs v2.1.14 account-voice favorites, filtering and
+bulk removal. Seven runtime and Help files differ from 0.1.10. MVSEP stays
+at the released v0.2.2 bytes. The public feed remains 0.1.10 during
+the owner-run packaged check. See the [candidate record](docs/2026-12-01_package_0.1.11.md).
+
 ## Current release: 0.1.10
 
 ElevenLabs v2.1.12 adds regional IPA suggestions, selected-track previews,

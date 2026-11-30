@@ -1,15 +1,13 @@
 -- @description Neurocast Tools
--- @version 0.1.10
+-- @version 0.1.11
 -- @author Slava Logutin
 -- @metapackage
--- @changelog ElevenLabs v2.1.12 adds regional IPA lookup, track-based contextual previews and undoable slash-delimited replacements. Include the prior safe TTS retry controls and four new text-first Help manuals. Production IPA/cache and packaged Windows Help checks passed on November 12; manual status corrected. Native components unchanged.
+-- @changelog DOCX Import can convert dialogue parentheses to square brackets. ElevenLabs Account Voices adds locally saved favorites, a favorites-only filter and a button to remove all favorites.
 -- @about
 --   Neurocast Tools for Windows x64, macOS x86_64, and macOS ARM64, including the local DOCX importer.
 --   ReaImGui is an external prerequisite. Package minimum: REAPER 7.72+.
---   Limited-internal package. The owner passed ElevenLabs v2.1.12 source live and candidate Windows update/Help checks against production.
---   Production pronunciation backend 1.15 is available. Missing screenshots are deferred by owner for text-first manuals.
---   Other-platform, difficult-network, MVSEP telemetry and Script Aligner ambiguous-create retry limitations remain separate.
---   Source SCRIPT_VERSION/TOOLSET_VERSION values are independent of ReaPack 0.1.10.
+--   Limited-internal package. Includes DOCX Import v0.1.2 and ElevenLabs v2.1.14.
+--   DOCX conversion is optional. ElevenLabs favorites follow voice IDs in the current account catalog.
 -- @link https://github.com/Logutin/reaper-reapack-neurocast-tools
 -- @provides
 --   [win64] modules-neurocast/offline_manual.lua

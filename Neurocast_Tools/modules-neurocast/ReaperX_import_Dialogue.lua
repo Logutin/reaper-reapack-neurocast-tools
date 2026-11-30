@@ -55,6 +55,7 @@ local DEFAULT_SETTINGS = {
   reuse_existing_tracks = true,
   apply_color_policy = false,
   prepend_character_name = false,
+  replace_dialogue_parentheses = false,
   create_rec_track = false,
   alt_take_track_count = 0,
   make_folders = false,
@@ -284,6 +285,7 @@ local function normalize_settings(settings_in)
   settings.reuse_existing_tracks = bool_or_default(settings.reuse_existing_tracks, DEFAULT_SETTINGS.reuse_existing_tracks)
   settings.apply_color_policy = bool_or_default(settings.apply_color_policy, DEFAULT_SETTINGS.apply_color_policy)
   settings.prepend_character_name = bool_or_default(settings.prepend_character_name, DEFAULT_SETTINGS.prepend_character_name)
+  settings.replace_dialogue_parentheses = bool_or_default(settings.replace_dialogue_parentheses, DEFAULT_SETTINGS.replace_dialogue_parentheses)
   settings.create_rec_track = bool_or_default(settings.create_rec_track, DEFAULT_SETTINGS.create_rec_track)
   settings.alt_take_track_count = to_nonnegative_integer(settings.alt_take_track_count, DEFAULT_SETTINGS.alt_take_track_count)
   settings.make_folders = bool_or_default(settings.make_folders, DEFAULT_SETTINGS.make_folders)
@@ -401,6 +403,9 @@ end
 
 local function format_item_text(row, settings)
   local dialogue = tostring((row and row.dialogue) or "")
+  if settings.replace_dialogue_parentheses then
+    dialogue = dialogue:gsub("%(", "["):gsub("%)", "]")
+  end
   if settings.layout_mode ~= "single_track" or settings.prepend_character_name ~= true then
     return dialogue
   end

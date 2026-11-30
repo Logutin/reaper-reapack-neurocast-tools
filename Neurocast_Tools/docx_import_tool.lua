@@ -61,7 +61,7 @@ end
 
 local r = assert(reaper, t("Reaper API not found. This script must be run within Reaper."))
 
-local SCRIPT_VERSION = "v0.1.1"
+local SCRIPT_VERSION = "v0.1.2"
 local TOOLSET_VERSION = SCRIPT_VERSION
 
 local function current_main_window_title_text()
@@ -273,6 +273,7 @@ local EXTSTATE = {
   dialogue_import_reuse_existing_tracks = "dialogue_import_reuse_existing_tracks",
   dialogue_import_apply_color_policy = "dialogue_import_apply_color_policy",
   dialogue_import_prepend_character_name = "dialogue_import_prepend_character_name",
+  dialogue_import_replace_parentheses = "dialogue_import_replace_parentheses",
   dialogue_import_create_rec_track = "dialogue_import_create_rec_track",
   dialogue_import_alt_take_track_count = "dialogue_import_alt_take_track_count",
   dialogue_import_make_folders = "dialogue_import_make_folders",
@@ -386,6 +387,7 @@ local DIALOGUE_IMPORT_DEFAULTS = {
   reuse_existing_tracks = true,
   apply_color_policy = false,
   prepend_character_name = false,
+  replace_dialogue_parentheses = false,
   create_rec_track = false,
   alt_take_track_count = 1,
   make_folders = false,
@@ -734,6 +736,7 @@ local state = {
   dialogue_import_reuse_existing_tracks = DIALOGUE_IMPORT_DEFAULTS.reuse_existing_tracks,
   dialogue_import_apply_color_policy = DIALOGUE_IMPORT_DEFAULTS.apply_color_policy,
   dialogue_import_prepend_character_name = DIALOGUE_IMPORT_DEFAULTS.prepend_character_name,
+  dialogue_import_replace_parentheses = DIALOGUE_IMPORT_DEFAULTS.replace_dialogue_parentheses,
   dialogue_import_create_rec_track = DIALOGUE_IMPORT_DEFAULTS.create_rec_track,
   dialogue_import_alt_take_track_count = DIALOGUE_IMPORT_DEFAULTS.alt_take_track_count,
   dialogue_import_alt_take_track_count_input = tostring(DIALOGUE_IMPORT_DEFAULTS.alt_take_track_count),
@@ -1092,6 +1095,8 @@ function Helpers.load_persisted_state()
   elseif dialogue_import_prepend_character_name == "0" or dialogue_import_prepend_character_name == "false" then
     state.dialogue_import_prepend_character_name = false
   end
+
+  state.dialogue_import_replace_parentheses = Helpers.load_persisted_string(EXTSTATE.dialogue_import_replace_parentheses) == "1"
 
   local dialogue_import_create_rec_track = Helpers.load_persisted_string(EXTSTATE.dialogue_import_create_rec_track)
   if dialogue_import_create_rec_track == "1" or dialogue_import_create_rec_track == "true" then
@@ -1834,6 +1839,7 @@ function Helpers.build_dialogue_import_settings()
     reuse_existing_tracks = dedicated_mode and state.dialogue_import_reuse_existing_tracks == true or false,
     apply_color_policy = dedicated_mode and state.dialogue_import_apply_color_policy == true or false,
     prepend_character_name = layout_mode == "single_track" and state.dialogue_import_prepend_character_name == true or false,
+    replace_dialogue_parentheses = state.dialogue_import_replace_parentheses,
     create_rec_track = create_rec_track,
     alt_take_track_count = create_rec_track and normalize_dialogue_import_alt_take_count(state.dialogue_import_alt_take_track_count) or 0,
     make_folders = make_folders,
@@ -6246,6 +6252,13 @@ function UI.render_dialogue_import_controls()
   local single_mode = state.dialogue_import_layout_mode == "single_track"
   local dedicated_mode = state.dialogue_import_layout_mode == "dedicated_tracks"
 
+  local changed_brackets, replace_parentheses = ImGui.Checkbox(ctx, t("Replace parentheses with square brackets in dialogue"), state.dialogue_import_replace_parentheses)
+  if changed_brackets then
+    state.dialogue_import_replace_parentheses = replace_parentheses
+    Helpers.persist_boolean(EXTSTATE.dialogue_import_replace_parentheses, replace_parentheses)
+    Helpers.mark_dialogue_import_settings_changed()
+  end
+
   if single_mode then
     local changed_track_name, new_track_name =
       ImGui.InputText(ctx, "##dialogue_import_single_track_name", tostring(state.dialogue_import_single_track_name or ""))
@@ -7356,6 +7369,7 @@ function UI.render_details_panel()
     string.format(t("Reuse dedicated tracks: %s"), Helpers.readable_bool(state.dialogue_import_reuse_existing_tracks == true)),
     string.format(t("Apply color policy: %s"), Helpers.readable_bool(state.dialogue_import_apply_color_policy == true)),
     string.format(t("Prepend character name: %s"), Helpers.readable_bool(state.dialogue_import_prepend_character_name == true)),
+    string.format("%s: %s", t("Replace parentheses with square brackets in dialogue"), Helpers.readable_bool(state.dialogue_import_replace_parentheses)),
     string.format(t("Create REC track: %s"), Helpers.readable_bool(state.dialogue_import_create_rec_track == true)),
     string.format(t("Alt-take track count: %s"), tostring(state.dialogue_import_alt_take_track_count or 0)),
     string.format(t("Make folders: %s"), Helpers.readable_bool(state.dialogue_import_make_folders == true)),
