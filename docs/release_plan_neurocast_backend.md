@@ -1,10 +1,6 @@
 # Neurocast-backend ReaPack release plan
 
-> **Current owner decision (2026-10-25):** new client/backend rollout is on
-> vacation hold. Continue using 0.1.9 / ElevenLabs v2.1.7 and the existing
-> production backend. Future execution sections below are deferred until an
-> explicit owner instruction. See the
-> [vacation handoff](2026-10-25_vacation_release_hold_handoff.md).
+> **December 1, 2026.** The current limited-internal package is 0.1.11. The owner accepted both changed Windows tools. MVSEP v0.2.2 stays in the feed while personal credits are paused. [Current release and hold](2026-12-01_package_0.1.11.md#paused-mvsep-work)
 
 > Source snapshot: 2026-08-29, based on `auphonic-mt` commit
 > `238097e631e0cbf6e9c687dab09184649864fc6a`. The package source tree is
@@ -13,7 +9,7 @@
 > on 2026-08-29. macOS remains unqualified. This document is not a live backend
 > contract; recheck source and release inputs before future work.
 
-> **Current release note (2026-10-09):** Neurocast Tools 0.1.9 is published
+> **Historical release note (2026-10-09):** Neurocast Tools 0.1.9 is published
 > for limited-internal use. ElevenLabs v2.1.7 skips ineligible STS selections,
 > displays the skip report and ships refreshed manual guidance. The owner
 > passed the packaged Windows check; readback verified 71 exact files and

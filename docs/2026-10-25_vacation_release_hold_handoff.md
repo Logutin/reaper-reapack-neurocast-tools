@@ -1,5 +1,7 @@
 # Vacation release hold — 2026-10-25
 
+> **December 1, 2026.** The vacation hold below is historical. The owner approved publication of 0.1.10 and 0.1.11. The current [hold covers MVSEP personal credits](2026-12-01_package_0.1.11.md#paused-mvsep-work).
+
 > **November 11 update:** the owner resumed preparation and authorized
 > `C:\extra_Reapers\Reaper_Empty_01`. Missing screenshots are deferred for a
 > text-first release. This historical hold still applies to actual publication
