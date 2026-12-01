@@ -1,28 +1,15 @@
 # Neurocast Tools
 
-The current published package is **Neurocast Tools 0.1.10**, a
-limited-internal release for selected team members.
+**Neurocast Tools 0.1.11** was published on December 1, 2026 for selected team members. Install or update through the [ReaPack feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml). The package requires REAPER 7.72+ and ReaImGui.
 
-> **Published, 2026-11-12:** the owner authorized promotion after installed
-> Windows production/IPA/cache and Help checks passed. The public root feed
-> promotes the documentation-corrected candidate unchanged. The owner completed
-> the public-feed reinstall and passed live testing; exact installed file/action,
-> public cache and identity checks passed. Limited-internal release checks are complete.
-> See the [release record](docs/2026-11-12_package_acceptance_0.1.10.md).
+## Current release 0.1.11
 
-Install/update through the repository
-[index.xml](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml).
-ReaImGui remains an external prerequisite; package minimum remains REAPER 7.72+.
+- DOCX Import v0.1.2 adds optional conversion of dialogue parentheses to square brackets.
+- ElevenLabs v2.1.14 adds local Account Voices favorites, a favorites-only filter and confirmed removal of all favorites, including voices from a previous assignment.
 
-## 0.1.11 candidate
+The owner passed both packaged Windows tests. The installed receipt contained 77 byte-exact files and 14 Main actions. MVSEP ships at v0.2.2. The public index promotes the tested candidate and preserves the ten earlier versions. See the [release record](docs/2026-12-01_package_0.1.11.md).
 
-The next limited-internal package contains DOCX v0.1.2 dialogue bracket
-conversion and ElevenLabs v2.1.14 account-voice favorites, filtering and
-bulk removal. Seven runtime and Help files differ from 0.1.10. MVSEP stays
-at the released v0.2.2 bytes. The public feed remains 0.1.10 during
-the owner-run packaged check. See the [candidate record](docs/2026-12-01_package_0.1.11.md).
-
-## Current release: 0.1.10
+## Previous release 0.1.10
 
 ElevenLabs v2.1.12 adds regional IPA suggestions, selected-track previews,
 contextual sentence preview and undoable slash-delimited item replacements.
