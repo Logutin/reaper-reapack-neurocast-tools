@@ -1,6 +1,6 @@
 # Neurocast-backend ReaPack release plan
 
-> **December 4, 2026.** The owner authorized qualification of [0.1.12 with MVSEP v0.2.3](2026-12-04_package_0.1.12.md). The published baseline is [0.1.11](2026-12-01_package_0.1.11.md).
+> **December 4, 2026.** The current limited-internal package is [0.1.12 with MVSEP v0.2.3](2026-12-04_package_0.1.12.md). The owner accepted the packaged Windows balance and Russian Help checks.
 
 > Source snapshot: 2026-08-29, based on `auphonic-mt` commit
 > `238097e631e0cbf6e9c687dab09184649864fc6a`. The package source tree is

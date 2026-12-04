@@ -1,17 +1,14 @@
 # Neurocast Tools
 
-**Neurocast Tools 0.1.11** was published on December 1, 2026 for selected team members. Install or update through the [ReaPack feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml). The package requires REAPER 7.72+ and ReaImGui.
+**Neurocast Tools 0.1.12** is the December 4 limited-internal release for selected team members. Install or update through the [ReaPack feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml). The package requires REAPER 7.72+ and ReaImGui.
 
-## Current public feed — 0.1.11
+## Current release 0.1.12
 
-- DOCX Import v0.1.2 adds optional conversion of dialogue parentheses to square brackets.
-- ElevenLabs v2.1.14 adds local Account Voices favorites, a favorites-only filter and confirmed removal of all favorites, including voices from a previous assignment.
+Run **mvsep_tool.lua** from the Main action list. MVSEP v0.2.3 shows your personal MVSep balance above **Output format**. The owner verified the displayed production balance and Russian **Help** in the packaged Windows installation. The installed receipt and all 77 Windows files matched the frozen package, with 14 Main actions registered exactly once. See the [release record](docs/2026-12-04_package_0.1.12.md).
 
-The owner passed both packaged Windows tests. The installed receipt contained 77 byte-exact files and 14 Main actions. MVSEP ships at v0.2.2. The public index promotes the tested candidate and preserves the ten earlier versions. See the [release record](docs/2026-12-01_package_0.1.11.md).
+## Previous release 0.1.11
 
-## Limited-internal candidate — 0.1.12
-
-On December 4 the owner resumed MVSEP personal credits and authorized 0.1.12 for qualification. The owner’s packaged Windows check is pending. The [candidate record](docs/2026-12-04_package_0.1.12.md) gives the disposable installation steps for MVSEP v0.2.3. The [December 1 hold](docs/2026-12-01_package_0.1.11.md#paused-mvsep-work) documents the earlier decision for 0.1.11.
+DOCX Import v0.1.2 added optional conversion of dialogue parentheses to square brackets. ElevenLabs v2.1.14 added local Account Voices favorites, a favorites-only filter and confirmed bulk removal. See the [December 1 release record](docs/2026-12-01_package_0.1.11.md).
 
 ## Previous release 0.1.10
 
