@@ -79,7 +79,7 @@ local function require_project_module(name)
   return mod_or_err
 end
 
-local SCRIPT_VERSION = "v0.2.2"
+local SCRIPT_VERSION = "v0.2.3"
 local TOOLSET_VERSION = "v0.2.1"
 
 local Util = require_project_module("modules-neurocast.Util")
@@ -119,6 +119,9 @@ local json = require_project_module("modules-neurocast.json")
 if not json then return end
 local MVSepAPI = require_project_module("modules-neurocast.mvsep_api")
 if not MVSepAPI then return end
+-- Both wallet views use the same exact decimal formatting for Studio credit values.
+local CreditNumbers = require_project_module("modules-neurocast.reaper_manager_elevenlabs_api")
+if not CreditNumbers then return end
 local MVSepViaNeurocast = require_project_module("modules-neurocast.mvsep_api_via_neurocast")
 if not MVSepViaNeurocast then return end
 local NeurocastAuth = require_project_module("modules-neurocast.neurocast_auth")
@@ -277,6 +280,7 @@ local S = {
   email = "",
   password = "",
   access_token = "",
+  personal_balance = {},
   refresh_token = "",
   remember_login = true,
   has_stored_refresh = false,
@@ -1300,10 +1304,12 @@ end
 function Backend.client()
   local base_url = Backend.active_base_url()
   if not MVSEP_CLIENT or MVSEP_CLIENT_BASE_URL ~= base_url then
+    local balance_view = S.personal_balance
     MVSEP_CLIENT = MVSepViaNeurocast.create_client({
       base_url = base_url,
       access_token_fn = function() return S.access_token or "" end,
-      curl_submit_fn = make_tracked_curl_submit("MVSEP via Neurocast")
+      curl_submit_fn = make_tracked_curl_submit("MVSEP via Neurocast"),
+      on_job_balance = function(snapshot) Auth.apply_personal_balance(balance_view, snapshot) end
     })
     MVSEP_CLIENT_BASE_URL = base_url
   end
@@ -1314,6 +1320,7 @@ function Backend.set_development_enabled(enabled)
   local next_value = enabled == true and CFG.backend_development_url or ""
   if next_value == S.backend_base_url_override then return true end
   S.backend_base_url_override = next_value
+  S.personal_balance = {}
   S.access_token = ""
   S.refresh_token = ""
   S.has_stored_refresh = false
@@ -1322,7 +1329,8 @@ function Backend.set_development_enabled(enabled)
   return true
 end
 
-function Auth.apply_token_payload(payload)
+function Auth.apply_token_payload(payload, explicit_login)
+  local new_session = explicit_login or S.access_token == ""
   S.access_token = tostring(payload and payload.access_token or "")
   S.refresh_token = tostring(payload and payload.refresh_token or "")
   S.password = ""
@@ -1333,9 +1341,15 @@ function Auth.apply_token_payload(payload)
   else
     persist_auth_backend("")
   end
+  if new_session then
+    S.personal_balance = { loading = true }
+    MVSEP_CLIENT = nil -- Bind future job callbacks to this login.
+    Auth.read_personal_balance()
+  end
 end
 
 function Auth.clear_runtime_tokens()
+  S.personal_balance = {}
   S.access_token = ""
   S.refresh_token = ""
   S.password = ""
@@ -1405,7 +1419,7 @@ function Auth.submit_login()
   local job, err = Auth.client().submit_login(email, S.password, function(payload)
     S.auth_request_inflight = false
     if payload and payload.ok then
-      Auth.apply_token_payload(payload)
+      Auth.apply_token_payload(payload, true)
       S.auth_status = t("Signed in.")
       if type(refresh_catalog) == "function" then refresh_catalog() end
       return
@@ -1477,6 +1491,25 @@ function Auth.queue_refresh(on_success, on_failure)
     return false, queue_err or t("Studio login refresh could not be started.")
   end
   return true
+end
+
+function Auth.apply_personal_balance(view, snapshot)
+  if S.personal_balance ~= view or (view.revision and snapshot.revision <= view.revision) then return end
+  local amount = snapshot.balance
+  if type(amount) == "number" then amount = CreditNumbers.format_number(amount) end
+  local value, decimal = CreditNumbers.parse_balance_input(amount)
+  if value == nil then return end
+  view.amount, view.revision, view.loading = decimal, snapshot.revision, false
+end
+
+function Auth.read_personal_balance()
+  local view = S.personal_balance
+  local job = Backend.client().submit_personal_balance(function(result)
+    if S.personal_balance ~= view then return end
+    view.loading = false
+    if result.ok then Auth.apply_personal_balance(view, result) end
+  end)
+  if not job then view.loading = false end
 end
 
 function Auth.refresh_after_401(rec, resubmit_fn, on_failure)
@@ -3570,6 +3603,15 @@ end
 local function render_run_controls_section()
   ImGui.Spacing(ctx)
 
+  local balance = S.personal_balance
+  local amount = balance.amount or t("Balance unavailable")
+  if S.access_token == "" then
+    amount = t("Sign in under Settings")
+  elseif balance.loading then
+    amount = t("Loading...")
+  end
+  ImGui.Text(ctx, string.format(t("Your MVSep balance: %s"), amount))
+
   ImGui.Text(ctx, t("Output format") .. ":")
   ImGui.SameLine(ctx)
   ImGui.SetNextItemWidth(ctx, 180)
@@ -3714,7 +3756,9 @@ local function render_settings_section()
   ImGui.TextWrapped(ctx, string.format(t("Active backend: %s (%s)"), backend_class_text, backend_host))
 
   local dev_enabled = backend_class == "development"
+  if S.auth_request_inflight then ImGui.BeginDisabled(ctx, true) end
   local changed_dev, next_dev = ImGui.Checkbox(ctx, t("Use localhost development backend"), dev_enabled)
+  if S.auth_request_inflight then ImGui.EndDisabled(ctx) end
   if changed_dev then
     Util.extstate_delete(EXTSTATE.auth_section, EXTSTATE.auth_refresh, true)
     persist_auth_backend("")

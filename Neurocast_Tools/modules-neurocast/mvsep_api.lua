@@ -240,6 +240,46 @@ local function decode_json_object(body_txt)
   return decoded
 end
 
+local function valid_wallet_revision(revision)
+  return type(revision) == "number" and revision >= 0 and revision <= 9007199254740991
+      and revision % 1 == 0
+end
+
+function MVSepAPI.parse_personal_balance(body_txt)
+  local row = decode_json_object(body_txt)
+  if not row or type(row.enabled) ~= "boolean" or type(row.balance) ~= "number"
+      or row.balance ~= row.balance or math.abs(row.balance) > 9007199.25474099
+      or not valid_wallet_revision(row.revision) then
+    return nil, "Invalid personal MVSEP balance response."
+  end
+  return { balance = row.balance, enabled = row.enabled, revision = row.revision }
+end
+
+function MVSepAPI.parse_job_balance_headers(headers)
+  if type(headers) ~= "string" then return nil end
+  local amount, revision, duplicate
+  for line in headers:gmatch("[^\r\n]+") do
+    if line:match("^HTTP/%d[%d.]*%s+%d%d%d") then
+      -- curl can include a proxy or interim response before the final headers.
+      amount, revision, duplicate = nil, nil, false
+    else
+      local key, value = line:match("^([^:%s]+):%s*(.-)%s*$")
+      key = key and key:lower()
+      if key == "x-reaper-mvsep-balance" then
+        duplicate = duplicate or amount ~= nil
+        amount = value
+      elseif key == "x-reaper-mvsep-balance-revision" then
+        duplicate = duplicate or revision ~= nil
+        revision = value
+      end
+    end
+  end
+  if duplicate or not amount or not revision or not revision:match("^%d+$") then return nil end
+  revision = tonumber(revision)
+  if not valid_wallet_revision(revision) then return nil end
+  return { balance = amount, revision = revision }
+end
+
 local function parse_api_error_from_obj(decoded)
   if type(decoded) ~= "table" then return nil end
 

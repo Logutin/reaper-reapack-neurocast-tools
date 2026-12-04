@@ -9,7 +9,7 @@
 
 The owner passed both packaged Windows tests. The installed receipt contained 77 byte-exact files and 14 Main actions. MVSEP ships at v0.2.2. The public index promotes the tested candidate and preserves the ten earlier versions. See the [release record](docs/2026-12-01_package_0.1.11.md).
 
-The owner paused the MVSEP personal-credit feature. Keep the published v0.2.2 entrypoint, modules, translations and Help together when preparing other updates. [Release scope and hold](docs/2026-12-01_package_0.1.11.md#paused-mvsep-work)
+The [0.1.12 qualification record](docs/2026-12-04_package_0.1.12.md) covers the owner-authorized MVSEP v0.2.3 candidate and disposable-installation checks.
 
 ## Previous release 0.1.10
 

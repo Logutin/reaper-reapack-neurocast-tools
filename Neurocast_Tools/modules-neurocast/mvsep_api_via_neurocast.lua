@@ -7,6 +7,7 @@ local Parser = require("modules-neurocast.mvsep_api")
 local PRODUCTION_BASE_URL = "https://reaper.neurocast.tech"
 local DEVELOPMENT_BASE_URL = "http://localhost:3002"
 local ROUTES = {
+  balance = "/api/mvsep/balance",
   algorithms = "/api/mvsep/algorithms",
   create = "/api/mvsep/separation/create",
   status = "/api/mvsep/separation/get",
@@ -14,6 +15,7 @@ local ROUTES = {
   cancel = "/api/mvsep/separation/cancel",
   delete = "/api/mvsep/separation/delete"
 }
+local JOB_BALANCE_ENDPOINTS = { create = true, status = true, cancel = true, delete = true }
 
 local function trim(value)
   return tostring(value or ""):match("^%s*(.-)%s*$")
@@ -247,6 +249,14 @@ function MVSepViaNeurocast.create_client(opts)
     local options = shallow_copy(submit_opts)
     options.read_body = true
     local job, submit_err = curl_submit_fn(req, function(result)
+      if result and JOB_BALANCE_ENDPOINTS[endpoint] and opts.on_job_balance
+          and (tonumber(result.http_code) or 0) >= 200 then
+        local snapshot = Parser.parse_job_balance_headers(result.headers_txt)
+        if snapshot then
+          -- The wallet display is optional metadata on an already completed request.
+          pcall(opts.on_job_balance, snapshot)
+        end
+      end
       if not result or result.ok ~= true then
         safe_callback(on_done, failure_payload(endpoint, result, mutating))
         return
@@ -301,6 +311,16 @@ function MVSepViaNeurocast.create_client(opts)
       route = ROUTES.algorithms,
       label = "mvsep_neurocast_algorithms"
     })
+  end
+
+  function client.submit_personal_balance(on_done)
+    local req, err = request_for(client, {
+      label = "mvsep_personal_balance", method = "GET", path = ROUTES.balance, route = ROUTES.balance, timeout_sec = 20
+    })
+    if not req then return nil, err end
+    return submit_json("balance", req, Parser.parse_personal_balance, on_done, {
+      keep_output = false, retain_artifacts = false, early_secret_cleanup = true, body_max_bytes = 16384
+    }, false)
   end
 
   function client.build_create_job_request(input_audio_path, sep_type, field_values, output_format_name, is_demo)

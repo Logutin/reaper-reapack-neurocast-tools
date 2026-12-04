@@ -1,13 +1,12 @@
 -- @description Neurocast Tools
--- @version 0.1.11
+-- @version 0.1.12
 -- @author Slava Logutin
 -- @metapackage
--- @changelog DOCX Import can convert dialogue parentheses to square brackets. ElevenLabs Account Voices adds locally saved favorites, a favorites-only filter and a button to remove all favorites.
+-- @changelog MVSEP v0.2.3 shows your personal MVSep balance above Output format and explains wallet states in the Russian Help manual.
 -- @about
 --   Neurocast Tools for Windows x64, macOS x86_64, and macOS ARM64, including the local DOCX importer.
 --   ReaImGui is an external prerequisite. Package minimum: REAPER 7.72+.
---   Limited-internal package. Includes DOCX Import v0.1.2 and ElevenLabs v2.1.14.
---   DOCX conversion is optional. ElevenLabs favorites follow voice IDs in the current account catalog.
+--   Limited-internal package. Includes the personal balance display in MVSEP v0.2.3.
 -- @link https://github.com/Logutin/reaper-reapack-neurocast-tools
 -- @provides
 --   [win64] modules-neurocast/offline_manual.lua

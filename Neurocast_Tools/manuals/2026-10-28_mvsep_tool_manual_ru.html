@@ -6,9 +6,9 @@
   <meta name="color-scheme" content="light">
   <meta name="description" content="MVSEP: русское офлайн-руководство оператора, рабочий процесс, результаты и восстановление.">
   <meta name="manual-script" content="mvsep_tool.lua">
-  <meta name="manual-script-version" content="v0.2.2">
-  <meta name="manual-source-snapshot" content="2026-10-28">
-  <meta name="manual-revision" content="v2-text-first">
+  <meta name="manual-script-version" content="v0.2.3">
+  <meta name="manual-source-snapshot" content="2026-12-03">
+  <meta name="manual-revision" content="v3-personal-balance">
   <meta name="manual-status" content="content-complete-awaiting-owner-review">
   <title>MVSEP — Рабочее руководство</title>
   <style>
@@ -77,7 +77,7 @@
 </head>
 <body>
 <a class="skip" href="#overview">К содержанию</a>
-<aside class="sidebar"><p class="brand"><strong>MVSEP</strong><small>Рабочее руководство · REAPER<br>Руководство v1 · 28.10.2026</small></p><nav aria-label="Главы руководства"><a href="#overview">Назначение и короткий маршрут</a>
+<aside class="sidebar"><p class="brand"><strong>MVSEP</strong><small>Рабочее руководство · REAPER<br>Редакция от 04.12.2026</small></p><nav aria-label="Главы руководства"><a href="#overview">Назначение и короткий маршрут</a>
 <a href="#prepare">01 · Подготовка и модель</a>
 <a href="#queue">02 · Отправка и очередь</a>
 <a href="#results">03 · Вставка результатов</a>
@@ -88,7 +88,7 @@
 <main class="main" id="manual-start">
 <div class="topline">Neurocast Tools / MVSEP</div>
 <h1>MVSEP · Рабочее руководство</h1>
-<p class="draft-note">Готово к проверке владельцем · исходник v0.2.2 · состояние на 28.10.2026. После обновления инструмента сведения могут устареть. Текстовая редакция от 11.11.2026: иллюстрации отложены по решению владельца; инструкции доступны без них. Новая проверка установленного Help остаётся отдельным шагом.</p>
+<p class="draft-note">Редакция от 04.12.2026 описывает MVSep v0.2.3 для пакета Neurocast Tools 0.1.12. Версия скрипта указана в заголовке окна. После обновления сведения могут устареть.</p>
 
 <section id="overview"><h2>Назначение и короткий маршрут</h2>
 <p><strong>MVSEP разделяет аудио на компоненты выбранной моделью через Neurocast.</strong> Например, модель может вернуть речь, музыку и эффекты. Состав и качество результата зависят от модели и исходного звука; одинаковый набор выходов для всех моделей не обещается. Используйте инструмент для готовой фонограммы, когда нужны её отдельные составляющие.</p>
@@ -98,6 +98,10 @@
 
 <section id="prepare"><h2>01 · Подготовка и модель</h2>
 <p>Запустите <code>mvsep_tool.lua</code> из списка действий REAPER. Нужны установленный Neurocast Tools с ReaImGui и вспомогательными файлами, выданная идентификация установки, рабочий вход Neurocast и разрешённый сервером доступ к разделению. Прямой ключ MVSEP в инструмент не вводится.</p>
+<h3 id="personal-balance">Личный баланс</h3>
+<p>Над выбором формата вывода скрипт показывает кредиты той учётной записи, под которой вы вошли. Например, <span class="ui" data-ui-key="Your MVSep balance: %s" data-ui-label="Ваш баланс MVSep: 42.5" data-ui-example="[&quot;42.5&quot;]">Ваш баланс MVSep: 42.5</span>. Баланс виден и при отключённом доступе. Для запуска новой задачи менеджер должен включить доступ и назначить положительный баланс.</p>
+<p>Скрипт запрашивает баланс при входе и при открытии с сохранённым входом. Во время обычной работы ответы по задачам приносят уточнённую сумму после списания или возврата. Если стоимость стала известна уже после получения стемов, новый остаток появится при следующем обращении по задаче или при открытии скрипта. После пополнения менеджером закройте и снова запустите скрипт, чтобы сразу увидеть сумму.</p>
+<p>Сообщение <span class="ui" data-ui-key="Balance unavailable" data-ui-label="Баланс недоступен">Баланс недоступен</span> означает, что прочитать сумму не удалось. Проверьте вход и связь со Studio, затем снова откройте скрипт. Для отображения суммы нужна версия сервера с поддержкой личного баланса. Состояние отправленной задачи смотрите в её строке очереди.</p>
 <ol><li>Сохраните проект. Проверьте папку записи, свободное место и доступность исходного аудио.</li><li>Выделите <strong>ровно одну дорожку</strong>, снимите с неё Mute и выделите нужный интервал на линейке времени. Выделение айтемов само по себе не определяет диапазон. Нулевая длительность и несколько выбранных дорожек не подходят.</li><li>Проверьте звучание выбранного интервала и обработку дорожки до отправки. Рендерится звук дорожки за весь диапазон, а не просто исходный файл выбранного айтема.</li><li>В <span class="ui" data-ui-key="Settings" data-ui-label="Настройки">Настройки <span class="ui-en">(Settings)</span></span> → <span class="ui" data-ui-key="Studio Neurocast account" data-ui-label="Аккаунт Studio Neurocast">Аккаунт Studio Neurocast <span class="ui-en">(Studio Neurocast account)</span></span> заполните <span class="ui" data-ui-key="Email" data-ui-label="Электронная почта">Электронная почта <span class="ui-en">(Email)</span></span> и <span class="ui" data-ui-key="Password" data-ui-label="Пароль">Пароль <span class="ui-en">(Password)</span></span>, нажмите <span class="ui" data-ui-key="Log in" data-ui-label="Войти">Войти <span class="ui-en">(Log in)</span></span>. <span class="ui" data-ui-key="Remember login" data-ui-label="Запомнить вход">Запомнить вход <span class="ui-en">(Remember login)</span></span> сохраняет вход. Рабочий сервер показан в <span class="ui" data-ui-key="Active backend: %s (%s)" data-ui-label="Активный бэкенд: production (reaper.neurocast.tech)" data-ui-example="[&quot;production&quot;, &quot;reaper.neurocast.tech&quot;]">Активный бэкенд: production (reaper.neurocast.tech) <span class="ui-en">(Active backend: production (reaper.neurocast.tech))</span></span> <small>(пример; значения зависят от проекта)</small>.</li><li>Откройте <span class="ui" data-ui-key="Model selection" data-ui-label="Выбор модели">Выбор модели <span class="ui-en">(Model selection)</span></span>, при необходимости <span class="ui" data-ui-key="Refresh catalog" data-ui-label="Обновить каталог">Обновить каталог <span class="ui-en">(Refresh catalog)</span></span>. Найдите модель через <span class="ui" data-ui-key="Filter models" data-ui-label="Фильтр моделей">Фильтр моделей <span class="ui-en">(Filter models)</span></span>, выберите её и проверьте доступные параметры справа.</li><li>Выберите <span class="ui" data-ui-key="Output format" data-ui-label="Формат вывода">Формат вывода <span class="ui-en">(Output format)</span></span> и <span class="ui" data-ui-key="Concurrency" data-ui-label="Concurrency">Concurrency</span>. Число одновременных процессов сохраняется и ограничено диапазоном 1–4. Для первого запуска удобно оставить 1; более высокое значение не гарантирует более быструю работу сервера.</li></ol>
 <p>Модели и их параметры приходят из каталога; не ориентируйтесь на старый снимок списка. <span class="ui" data-ui-key="Favorites only" data-ui-label="Только избранное">Только избранное <span class="ui-en">(Favorites only)</span></span> ограничивает список избранными моделями. Параметры запоминаются отдельно для модели. <span class="ui" data-ui-key="Reset all remembered model options" data-ui-label="Сбросить все сохранённые настройки моделей">Сбросить все сохранённые настройки моделей <span class="ui-en">(Reset all remembered model options)</span></span> сбрасывает сохранённые параметры всех моделей, поэтому после сброса проверьте выбор ещё раз.</p>
 <p>Инструмент работает с одной дорожкой и временным выделением. Режимы обработки регионов проекта и Free из старых демонстраций в активном инструменте отсутствуют.</p>
@@ -153,43 +157,43 @@
 <p><span class="ui" data-ui-key="Help" data-ui-label="Помощь">Помощь <span class="ui-en">(Help)</span></span> открывает этот HTML локально до входа и во время ожидания задач. Если кнопка отсутствует, восстановите файл руководства из комплекта и перезапустите инструмент. При ошибке запуска браузера откройте показанный путь вручную. Читать и печатать руководство можно без интернета; обработке аудио сеть нужна.</p>
 <p class="back"><a href="#manual-start">К началу руководства</a></p></section>
 <section id="review"><h2>Версия и проверка</h2>
-<p>Состояние исходников: <strong>28.10.2026</strong>. Руководство описывает <code>mvsep_tool.lua v0.2.2</code>. Основа рабочего процесса — опубликованный скрипт <strong>v0.2.1</strong> в Neurocast Tools <strong>0.1.9</strong>; версия скрипта, описанная здесь, добавляет кнопку открытия этого офлайн-руководства. Руководство и кнопка справки входят в пакет Neurocast Tools 0.1.10. 12.11.2026 владелец подтвердил открытие установленной справки в изолированной Windows-установке REAPER. Это не новая проверка платной обработки, macOS или печати. Номер пакета не равен версии отдельного скрипта.</p>
+<p><strong>04.12.2026</strong> владелец проверил <code>mvsep_tool.lua v0.2.3</code> в REAPER 7.86 для Windows с локальным сервером 1.17. После входа скрипт показал 10 кредитов. Во время обработки восьмисекундного фрагмента моделью MVSep DnR v3 остаток уменьшился до 9.</p>
 <p>После обновления скрипта сведения могут устареть. Если версия или подписи отличаются, сверьте руководство с вашей установкой. Иллюстрации будут добавлены отдельно; все основные действия уже описаны текстом. Файл можно читать без подключения к интернету.</p>
-<div class="table-wrap"><table><thead><tr><th>Проверка</th><th>Состояние</th></tr></thead><tbody><tr><td>Содержание</td><td>Написано и сверено с текущей реализацией; готово к проверке владельцем.</td></tr><tr><td>Иллюстрации и внешний вид</td><td>Иллюстрации отложены для этой текстовой редакции. Проверка в обычном/узком окне браузера и печати не заявлена как пройденная.</td></tr><tr><td>Принятие владельцем</td><td>Ожидается; ранее принятые рабочие сценарии не означают принятия нового текста.</td></tr><tr><td>Живой запуск Help и платформы</td><td>Владелец подтвердил открытие справки из установленного кандидата 0.1.10 в Windows 12.11.2026. Проверка macOS остаётся открытой; серверная обработка в этом проходе не запускалась.</td></tr></tbody></table></div>
-<p class="small">Техническая сверка использует активные исходники Neurocast Tools и документацию работающего сервиса, полученную 28.10.2026. Это не новая проверка обработки на сервере. Оставшиеся проверки и перечень снимков ведутся отдельно от выпуска пакета.</p>
+<div class="table-wrap"><table><thead><tr><th>Проверка</th><th>Состояние</th></tr></thead><tbody><tr><td>Содержание</td><td>Написано и сверено с текущей реализацией; готово к проверке владельцем.</td></tr><tr><td>Иллюстрации и внешний вид</td><td>Иллюстрации отложены для этой текстовой редакции. Проверка в обычном/узком окне браузера и печати не заявлена как пройденная.</td></tr><tr><td>Принятие владельцем</td><td>Ожидается; ранее принятые рабочие сценарии не означают принятия нового текста.</td></tr><tr><td>Живой запуск Help и платформы</td><td>Владелец подтвердил открытие справки из установленного кандидата 0.1.10 в Windows 12.11.2026. Проверки кнопки Help в v0.2.3 и работы на macOS остаются открытыми.</td></tr></tbody></table></div>
+<p class="small">Для отображения личного баланса нужен сервер Studio Neurocast версии 1.17 или новее. Если вместо суммы показано «Баланс недоступен», откройте «Настройки» и проверьте, на каком сервере выполнен вход.</p>
 <p class="back"><a href="#manual-start">К началу руководства</a></p></section>
-<footer class="footer">Neurocast Tools · Русское офлайн-руководство · 2026-10-28</footer>
+<footer class="footer">Neurocast Tools · Русское офлайн-руководство · 2026-12-04</footer>
 </main>
 <script id="manual-manifest" type="application/json">
 {
   "schema_version": 1,
   "title": "MVSEP",
   "language": "ru",
-  "manual_revision": "v2-text-first",
+  "manual_revision": "v3-personal-balance",
   "canonical_file": "2026-10-28_mvsep_tool_manual_ru.html",
   "maintenance": "Directly maintained HTML; no generator or secondary source of truth.",
-  "source_snapshot_date": "2026-10-28",
-  "source_base_commit": "14d022bc7b215c9e4527dfaca519c1a6f88a9f79",
-  "source_scope": "Package 0.1.10: offline Help added to the prior published workflow; runtime unchanged during November 12 documentation correction",
-  "script_version": "v0.2.2",
+  "source_snapshot_date": "2026-12-03",
+  "source_base_commit": "9a056ff72f87889de7af25598ab7317692a9f7b4",
+  "source_scope": "MVSep v0.2.3 personal balance row and the Studio 1.17 caller wallet contract.",
+  "script_version": "v0.2.3",
   "source_toolset_version": "v0.2.1",
-  "published_package_version": "0.1.9",
-  "published_script_version": "v0.2.1",
-  "release_status": "Owner passed packaged Windows Help on 2026-11-12. Documentation-only status correction follows that pass; missing captures remain deferred. Candidate 0.1.10 awaits final public-feed authorization; 0.1.9 remains the published baseline at this snapshot.",
+  "target_package_version": "0.1.12",
+  "release_status": "Limited internal team-testing scope.",
   "source_files_sha256": {
-    "scr/mvsep_tool.lua": "3ea1c818c2296e58fed54e9bda2a35f1e6062118a71f723920158149fe3f428b",
-    "scr/modules-neurocast/mvsep_api_via_neurocast.lua": "15e99eeac9dc3e2862069989e37141c9ec8f4b080fc0b12f8e77335db841bfa2",
-    "scr/modules-neurocast/mvsep_api.lua": "2194fabdb87ca8599b7fdc0abf9e7ee3d5b827e171b19e7eddf59217570352a2",
+    "scr/mvsep_tool.lua": "cb33f3ea357bd80eab9e830f7b9da701362191a9b3e888a2877f647f077fe0c4",
+    "scr/modules-neurocast/mvsep_api_via_neurocast.lua": "e27314a4ea448f2f24533710ce1f48bbb79e9177be975f82ce65d0c38f3537fd",
+    "scr/modules-neurocast/mvsep_api.lua": "fd8c1775e28521090c81a07321134f1bbe0e0b2e7e101447e98e98b7c4c038f7",
     "scr/modules-neurocast/mvsep_model_options.lua": "b3c777d4522a9e364ec68405730555b5e52f68f8f6060d99f9741e2b31127758",
     "scr/modules-neurocast/mvsep_reaper.lua": "4e8a8298df65d75b64b53b5742f83a21cbbe90a09d1efaa750316648b38a3077",
-    "scr/modules-neurocast/mvsep_tool_languages.lua": "96684b5facabb00dc7d6ee68ef3b907c58ae2105a621bb85edd45bd677c9bf00",
+    "scr/modules-neurocast/mvsep_tool_languages.lua": "3a3e5a5d8d8757a6a40b811d916ca164fb49b3cc19fcc6cf75443b7eef949892",
+    "scr/modules-neurocast/reaper_manager_elevenlabs_api.lua": "11218181987d1ee4431701a869b4c844ddc602e0d0d57a5a76a9486c01902ca1",
     "scr/modules-neurocast/offline_manual.lua": "ad986d8e48c502d4f60fccf420d82d0f549c40ff2a94e898a2bf4dd70d727f2c"
   },
   "backend_documentation": {
     "target": "https://reaper.neurocast.tech",
-    "retrieved_date": "2026-10-28",
-    "openapi_info_version": "1.9-manager-balance-precision-20260913",
-    "evidence": "documentation GET only; no authenticated product or provider calls"
+    "retrieved_date": "2026-12-03",
+    "openapi_info_version": "1.16-provider-managers-directory-20261119",
+    "evidence": "Production OpenAPI at 18:38 Moscow omitted the personal route. Local source targets 1.17-mvsep-balances-20261203."
   },
   "sections": [
     "overview",
@@ -256,15 +260,15 @@
   "embedded_image_count": 0,
   "validation": {
     "content": "complete; implementation-inspected; ready for owner review",
-    "html": "passed 2026-10-28: structure, anchors, offline references, exact UI labels, source hashes and privacy",
-    "visual": "Not claimed; illustrations deferred by owner for text-first release; normal/narrow browser and print review remain separate.",
+    "html": "Passed the offline validator on 2026-12-03, including the personal balance example and unavailable label.",
+    "visual": "The balance paragraphs fit headless Chromium at 1280 and 390 pixels and under the 794-pixel print style. Whole-manual visual review and owner illustrations are pending.",
     "owner_review": "pending",
-    "live_help": "Owner reported installed candidate 0.1.10 Help passed on Windows on 2026-11-12 in C:/extra_Reapers/Reaper_Empty_01; macOS remains pending. Documentation-only status correction follows that pass.",
-    "live_workflow": "No live workflow run for this manual; dated prior evidence in engineering verification record"
+    "live_help": "Owner verified v0.2.2 Help on Windows on 2026-11-12. v0.2.3 owner Help check pending.",
+    "live_workflow": "On 2026-12-04 the owner saw 10 credits after sign-in and 9 during an eight-second MVSep DnR v3 job in Windows REAPER 7.86 with script v0.2.3 and local backend 1.17. The ledger confirmed one credit charged."
   },
   "freshness_policy": "Any change to workflow, labels, defaults, limits, results, recovery, backend or source version requires a manual impact review in the same change. Update text/manifest and request replacement screenshots; do not silently mark stale material current.",
   "source_hash_format": "UTF-8 bytes with CRLF normalized to LF",
-  "manual_revision_date": "2026-11-12",
+  "manual_revision_date": "2026-12-04",
   "illustration_policy": {
     "owner_decision_date": "2026-11-11",
     "release_blocking": false,
