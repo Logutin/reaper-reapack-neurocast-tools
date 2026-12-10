@@ -6,7 +6,7 @@
 
 From Main actions, run the installed **mvsep_tool.lua**. Choose **Source track** in MVSep or select one track in REAPER and click **Use selected track as source**. **Send for processing** opens a review of that track and the time selection. **I confirm** starts rendering.
 
-**Clear completed** removes confirmed cancellations. For jobs with results, the row can be cleared after **Add to project** succeeds and **Remove from server** is confirmed. Open **Help** in MVSep for the Russian instructions included in 0.1.13. [Maintained Russian manual](https://github.com/Logutin/auphonic-mt/blob/main/scr/manuals/2026-10-28_mvsep_tool_manual_ru.html) · [Release record](docs/2026-12-10_package_0.1.13.md)
+**Clear completed** removes confirmed cancellations. For jobs with results, the row can be cleared after **Add to project** succeeds and **Remove from server** is confirmed. Open **Help** in MVSep for the Russian instructions included in 0.1.13. [Russian manual shipped with 0.1.13](https://github.com/Logutin/reaper-reapack-neurocast-tools/blob/8217e168e70f7b6ad100536e5862d51fa298cada/Neurocast_Tools/manuals/2026-10-28_mvsep_tool_manual_ru.html) · [Release record](docs/2026-12-10_package_0.1.13.md)
 
 ## Previous release 0.1.12
 
