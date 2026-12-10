@@ -2,18 +2,17 @@ schema_version: 1
 package:
   display_name: Neurocast Tools
   slug: Neurocast_Tools
-  version: 0.1.12
+  version: 0.1.13
   inventory: release-manifest.yml
 tracked_lua:
   repository: https://github.com/Logutin/auphonic-mt
-  commit: 82c91b2555af8fb4a532000383e6a565fc4cefec
+  commit: 240a06d7feace02378f6b7f48d369dd75e453cac
   count: 63
   policy: Changed/new Lua are byte-exact pinned source blobs; unchanged files preserve prior published bytes. Source
-    versions are independent of ReaPack 0.1.12.
+    versions are independent of ReaPack 0.1.13.
   byte_exact_changed_files:
   - scr/mvsep_tool.lua
-  - scr/modules-neurocast/mvsep_api.lua
-  - scr/modules-neurocast/mvsep_api_via_neurocast.lua
+  - scr/modules-neurocast/mvsep_reaper.lua
   - scr/modules-neurocast/mvsep_tool_languages.lua
   historical_crlf_preserved_distribution_files:
   - Neurocast_Tools/modules-neurocast/Util.lua
@@ -23,7 +22,7 @@ tracked_lua:
   - Neurocast_Tools/modules-neurocast/prompts.lua
 tracked_assets:
   repository: https://github.com/Logutin/auphonic-mt
-  commit: 82c91b2555af8fb4a532000383e6a565fc4cefec
+  commit: 240a06d7feace02378f6b7f48d369dd75e453cac
   policy: Six canonical Help manuals match pinned source blobs exactly. Original images preserved; missing new illustrations
     deferred by owner.
   files:
@@ -41,8 +40,8 @@ tracked_assets:
     sha256: bb83cb08fd58be760346ae7d6553d568286ebb9f1ca5b628a0e8de8d7e36b28f
   - source_path: scr/manuals/2026-10-28_mvsep_tool_manual_ru.html
     destination: Neurocast_Tools/manuals/2026-10-28_mvsep_tool_manual_ru.html
-    size_bytes: 48635
-    sha256: 29783546a04551e58aa4bf045171d7b5d1bb9950a664229124c6cba5b1bb7515
+    size_bytes: 58339
+    sha256: 09a6464fb7b4221300fdce3b81cd2c05503f8a6c19529a6b5a1ad04d6b47e27c
   - source_path: scr/manuals/2026-10-28_neurocast_script_aligner_tool_manual_ru.html
     destination: Neurocast_Tools/manuals/2026-10-28_neurocast_script_aligner_tool_manual_ru.html
     size_bytes: 45505
@@ -134,7 +133,7 @@ validated_toolchain:
   reapack_index: 1.2.6
   pandoc: 3.10.2
   git: 2.55.0.windows.3
-status: published_limited_internal_owner_smoke_passed_delivery_verified
+status: candidate_pending_packaged_windows_check
 seven_zip_upstream:
   version: '26.03'
   release_date: 2026-09-03

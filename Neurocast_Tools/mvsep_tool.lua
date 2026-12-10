@@ -79,7 +79,7 @@ local function require_project_module(name)
   return mod_or_err
 end
 
-local SCRIPT_VERSION = "v0.2.3"
+local SCRIPT_VERSION = "v0.2.6"
 local TOOLSET_VERSION = "v0.2.1"
 
 local Util = require_project_module("modules-neurocast.Util")
@@ -204,7 +204,8 @@ local EXTSTATE = {
   filter_text = "filter_text",
   favorites_only = "favorites_only",
   output_format_name = "output_format_name",
-  concurrency = "concurrency"
+  concurrency = "concurrency",
+  visible_rows = "visible_progress_rows"
 }
 
 local function resolve_curl_path()
@@ -289,6 +290,7 @@ local S = {
   backend_base_url_override = "",
   output_format_name = MVSepAPI.DEFAULT_OUTPUT_FORMAT_NAME,
   concurrency = MIN_CONCURRENCY,
+  visible_rows = 10,
   favorites = {},
   selected_model_sep_type = "56",
   filter_text = "",
@@ -311,6 +313,8 @@ local S = {
 
 local button_last_click_at = {}
 local TelemetryBridge = {}
+local Submission = {}
+local QueueView = {}
 
 function TelemetryBridge.now()
   return type(r.time_precise) == "function" and r.time_precise() or os.clock()
@@ -1143,6 +1147,8 @@ end
 local function load_ui_state_on_startup()
   S.output_format_name = load_plain(EXTSTATE.output_format_name) or S.output_format_name
   S.concurrency = normalize_concurrency(load_plain(EXTSTATE.concurrency) or S.concurrency)
+  local rows = math.tointeger(tonumber(load_plain(EXTSTATE.visible_rows)))
+  S.visible_rows = rows and rows > 0 and rows or 10
   S.filter_text = load_plain(EXTSTATE.filter_text) or ""
   S.favorites_only = load_boolean(EXTSTATE.favorites_only, false)
   S.selected_model_sep_type = load_plain(EXTSTATE.selected_model_sep_type) or S.selected_model_sep_type
@@ -1877,25 +1883,26 @@ local function allocate_display_batch_id()
 end
 
 local function new_record_from_spec(spec, display_batch_id, display_batch_order)
-  local model = ensure_selected_model()
   local rec = {
     id = S.next_record_id,
     display_batch_id = tonumber(display_batch_id) or allocate_display_batch_id(),
     display_batch_order = tonumber(display_batch_order) or 1,
-    state = Util.trim(spec.input_path) ~= "" and "queued_submit" or "queued_render",
+    state = "queued_submit",
     mode = spec.mode,
     input_mode = spec.mode,
     label = spec.record_label,
     track = spec.track,
+    project = spec.project,
+    paths = spec.paths,
     track_name = spec.track_name,
     track_position = spec.start_time,
     start_time = spec.start_time,
     end_time = spec.end_time,
     duration = spec.duration,
-    model_sep_type = model and model.sep_type or nil,
-    model_name = model and model.name or "",
-    field_values = {},
-    output_format_name = S.output_format_name,
+    model_sep_type = spec.model_sep_type,
+    model_name = spec.model_name,
+    field_values = spec.field_values,
+    output_format_name = spec.output_format_name,
     input_path = Util.trim(spec.input_path) ~= "" and spec.input_path or nil,
     render_file_stem = spec.render_file_stem,
     render_source_path = spec.render_source_path,
@@ -1927,10 +1934,6 @@ local function new_record_from_spec(spec, display_batch_id, display_batch_order)
     create_outcome_uncertain = false,
     imported = false
   }
-
-  for key, value in pairs(S.model_field_values or {}) do
-    rec.field_values[key] = value
-  end
 
   S.next_record_id = S.next_record_id + 1
   return rec
@@ -2059,7 +2062,7 @@ local function download_target_for_record(rec, entry, allocation_ctx)
     default_extension_for_format(rec.output_format_name)
   if not ext or ext == "" then ext = "bin" end
   local file_name = Util.sanitize_filename(stem, "mvsep_result", 180) .. "." .. ext
-  local ctx_alloc = allocation_ctx or make_result_allocation_context(S.paths.results_dir)
+  local ctx_alloc = allocation_ctx or make_result_allocation_context((rec.paths or S.paths).results_dir)
   debug_log(
     "result path allocation before rec=" .. tostring(rec and rec.id or "") ..
     " proposed=" .. tostring(file_name) ..
@@ -2154,6 +2157,7 @@ end
 
 local function begin_network_record(rec, progress_text)
   if type(rec) ~= "table" then return end
+  rec.hidden_from_table = false
   rec.display_batch_id = allocate_display_batch_id()
   rec.display_batch_order = 1
   rec.state = "running"
@@ -2250,7 +2254,12 @@ local function record_progress_text(rec)
     return with_suffix(string.format(t("Downloaded %d/%d files."), downloaded, #(rec.downloads or {})))
   end
   if state == "ready" then
-    return t("Ready.")
+    local messages = {}
+    if rec.imported then messages[#messages + 1] = t("Added to project.") end
+    if rec.remote_removed then messages[#messages + 1] = t("Remote files deleted.") end
+    local issue = rec.import_error or rec.error_text
+    if issue and issue ~= "" then messages[#messages + 1] = issue end
+    return #messages > 0 and table.concat(messages, " ") or t("Ready.")
   end
   if state == "failed" then
     return tostring(rec.error_text or "")
@@ -2418,6 +2427,7 @@ local function safe_record_callback(stage, rec, callback_fn)
         2
       )
       if rec then
+        if stage == "create" and not rec.job_hash then rec.create_outcome_uncertain = true end
         mark_record_failed(rec, err_text)
       else
         set_last_error(err_text)
@@ -2489,7 +2499,7 @@ local function submit_create_for_record(rec, auth_retry)
         rec._retry_submit = nil
         rec.cancel_requested = false
         local message = payload and (payload.api_error or payload.error) or t("Create request failed.")
-        if payload and (payload.outcome_uncertain == true or tostring(payload.mutation_outcome or ""):lower() == "uncertain") then
+        if not payload or payload.outcome_uncertain == true or tostring(payload.mutation_outcome or ""):lower() == "uncertain" then
           rec.create_outcome_uncertain = true
           message = t("Create outcome is uncertain. Do not submit the same audio again until the remote state is checked.") ..
             " " .. tostring(message)
@@ -2598,8 +2608,9 @@ local function submit_poll_for_record(rec, auth_retry)
     if MVSepAPI.has_processing_started(status) then
       rec.cancel_non_retriable = true
     end
-    if cancel_reconcile_was_pending then
+    if cancel_reconcile_was_pending and MVSepAPI.is_known_status(status) then
       rec.cancel_reconcile_pending = false
+      rec.cancel_outcome_uncertain = false
       debug_log(
         "cancel reconciliation rec=" .. tostring(rec.id) ..
         " status=" .. tostring(status) ..
@@ -2679,7 +2690,7 @@ local function submit_poll_for_record(rec, auth_retry)
     if status == "done" then
       rec.next_poll_at = nil
       rec.downloads = {}
-      local allocation_ctx = make_result_allocation_context(S.paths.results_dir)
+      local allocation_ctx = make_result_allocation_context((rec.paths or S.paths).results_dir)
       debug_log(
         "poll done rec=" .. tostring(rec.id) ..
         " output_files=" .. tostring(payload_output_count(payload)) ..
@@ -2974,7 +2985,7 @@ local function redownload_record(rec)
   if not can_redownload_record(rec) then
     return false, t("Re-download is available only for completed jobs whose remote files have not been deleted.")
   end
-  local results_dir = Files.read_project_path() or ""
+  local results_dir = rec.paths and rec.paths.results_dir or Files.read_project_path() or ""
   if results_dir == "" then
     return false, t("The project recording path is unavailable.")
   end
@@ -3002,6 +3013,7 @@ local function redownload_record(rec)
   rec.downloads = downloads
   rec.download_index = 1
   rec.download_generation = (tonumber(rec.download_generation) or 0) + 1
+  rec.import_error = nil
   rec.imported = false
   rec.failed_stage = nil
   rec.error_text = ""
@@ -3236,39 +3248,7 @@ local function tick_records(now_t)
   local now_value = tonumber(now_t) or r.time_precise()
 
   for _, rec in ipairs(S.records) do
-    if rec.state == "queued_render" and can_start_more_records() then
-      rec.state = "rendering"
-      rec.last_message = t("Rendering input...")
-      debug_log(
-        "render start rec=" .. tostring(rec.id) ..
-        " mode=" .. tostring(rec.input_mode or "") ..
-        " start=" .. tostring(rec.start_time or "") ..
-        " end=" .. tostring(rec.end_time or ""),
-        0
-      )
-      TelemetryBridge.begin_record_stage(rec, "render", {
-        render_mode = "time_selection",
-        request_label = "mvsep_render_input"
-      })
-      local ok_render, render_err, render_info = MVSepReaper.render_spec_to_temp(S.paths, rec)
-      if not ok_render then
-        mark_record_failed(rec, render_err or t("Render failed."))
-      else
-        rec.input_path = render_info.input_path
-        rec.state = "queued_submit"
-        rec.last_message = t("Input rendered. Waiting to submit job.")
-        debug_log(
-          "render complete rec=" .. tostring(rec.id) ..
-          " input_path=" .. tostring(rec.input_path or ""),
-          0
-        )
-        TelemetryBridge.finish_record_stage_ok(rec, "render", {
-          render_mode = "time_selection",
-          input_path = rec.input_path,
-          input_size = rec.input_path and Files.file_size(rec.input_path) or nil
-        })
-      end
-    elseif rec.state == "queued_submit" and can_start_more_records() then
+    if rec.state == "queued_submit" and can_start_more_records() then
       submit_create_for_record(rec)
     elseif rec.state == "poll_wait" and rec.next_poll_at and rec.next_poll_at <= now_value then
       submit_poll_for_record(rec)
@@ -3350,6 +3330,7 @@ end
 
 local function add_record(rec)
   S.records[#S.records + 1] = rec
+  QueueView.scroll_to_newest = true
   S.status_text = t("Queued.")
   debug_log(
     "record queued rec=" .. tostring(rec and rec.id or "") ..
@@ -3361,72 +3342,78 @@ local function add_record(rec)
   )
 end
 
-local function ensure_runtime_ready_for_actions()
-  local ok_dirs, dirs_err = MVSepReaper.ensure_runtime_dirs(S.paths)
-  if not ok_dirs then
-    set_last_error(dirs_err)
-    push_warning_once(dirs_err)
-    return false
+function Submission.sync_project()
+  local project = r.EnumProjects(-1)
+  if project ~= Submission.project then
+    Submission.source_hint = Submission.project and t("Project changed. Choose a source track in MVSep.") or nil
+    Submission.project, Submission.source, Submission.pending = project, nil, nil
+    Submission.error, Submission.pick_error, Submission.changed = nil, nil, false
+    S.add_to_project_target_track = nil
+    refresh_project_relative_paths()
   end
+end
 
+function Submission.choose(track)
+  Submission.source = {project = Submission.project, track = track, guid = r.GetTrackGUID(track)}
+  Submission.source_hint, Submission.pick_error, Submission.error, Submission.pending = nil, nil, nil, nil
+end
+
+function Submission.input()
+  if not Submission.source then
+    return nil, Submission.source_hint or t("Choose a source track in MVSep.")
+  end
+  local spec, reason, label = MVSepReaper.submission_range(Submission.source)
+  if reason == "source" then
+    Submission.source, Submission.error = nil, nil
+    Submission.source_hint = t("Source track was deleted. Choose it again.")
+    return nil, Submission.source_hint
+  elseif reason == "muted" then
+    return nil, string.format(t("Unmute %s in REAPER, then send again."), label)
+  elseif reason == "volume" then
+    return nil, string.format(t("Track volume on %s is below -60 dB. Raise it to at least -60 dB in REAPER."), label)
+  elseif reason == "range" then
+    return nil, t("Make a time selection longer than 1 ms.")
+  end
+  return spec
+end
+
+function Submission.review()
+  Submission.sync_project()
+  local spec, reason = Submission.input()
+  if not spec then return nil, reason end
   if Util.trim(S.access_token) == "" then
-    set_last_error(t("Studio Neurocast login is required. Sign in or refresh the stored login in Settings."))
-    push_warning_once(S.last_api_error)
-    return false
+    return nil, t("Studio Neurocast login is required. Sign in or refresh the stored login in Settings.")
   end
-
-  local ok_supported, supported_err = supports_current_model()
-  if not ok_supported then
-    set_last_error(supported_err)
-    push_warning_once(supported_err)
-    return false
-  end
-
+  local ok_model, model_err = supports_current_model()
+  if not ok_model then return nil, string.format(t("Choose a supported model. %s"), model_err) end
   local ok_fields, fields_err = validate_current_model_fields()
-  if not ok_fields then
-    set_last_error(fields_err)
-    push_warning_once(fields_err)
-    return false
+  if not ok_fields then return nil, fields_err end
+  spec.paths = refresh_project_relative_paths()
+  local ok_dirs, dirs_err = MVSepReaper.ensure_runtime_dirs(spec.paths)
+  if not ok_dirs then
+    return nil, string.format(t("Check the writable directories in Settings, then send again. %s"), dirs_err)
   end
+  local model = selected_model()
+  spec.model_sep_type, spec.model_name = model.sep_type, model.name
+  spec.output_format_name = S.output_format_name
+  spec.field_values = MVSepModelOptions.copy_values(S.model_field_values)
+  return MVSepReaper.inspect_submission(spec)
+end
 
+function Submission.same_review(previous, current)
+  if previous.paths.tmp_dir ~= current.paths.tmp_dir or previous.paths.results_dir ~= current.paths.results_dir
+      or not same_field_values(previous.field_values, current.field_values) then return false end
+  for key, value in pairs(current) do
+    if key ~= "paths" and key ~= "field_values" and previous[key] ~= value then return false end
+  end
   return true
 end
 
-local function track_is_muted(track)
-  if not track or type(r.GetMediaTrackInfo_Value) ~= "function" then return false end
-  local ok_mute, mute_value = pcall(r.GetMediaTrackInfo_Value, track, "B_MUTE")
-  return ok_mute and (tonumber(mute_value) or 0) > 0.5
-end
-
-local function enqueue_time_selection()
+local function enqueue_time_selection(spec)
   local queue_started_at = TelemetryBridge.now()
   TelemetryBridge.operation_started("mvsep_queue_time_selection", {
     input_mode = "time_selection"
   })
-  if not ensure_runtime_ready_for_actions() then
-    TelemetryBridge.operation_failed("mvsep_queue_time_selection", {
-      safe_message = S.last_api_error
-    }, queue_started_at)
-    return
-  end
-  local spec, spec_err = MVSepReaper.validate_time_selection_input()
-  if not spec then
-    set_last_error(spec_err)
-    push_warning_once(spec_err)
-    TelemetryBridge.operation_failed("mvsep_queue_time_selection", {
-      safe_message = spec_err
-    }, queue_started_at)
-    return
-  end
-  if track_is_muted(spec.track) then
-    local msg = t("unmute track")
-    set_last_error(msg)
-    push_warning_once(msg)
-    TelemetryBridge.operation_failed("mvsep_queue_time_selection", {
-      safe_message = msg
-    }, queue_started_at)
-    return
-  end
   S.status_text = t("Rendering input...")
   debug_log(
     "time selection immediate render start" ..
@@ -3439,9 +3426,11 @@ local function enqueue_time_selection()
     render_mode = "time_selection",
     duration_sec = spec.duration
   })
-  local ok_render, render_err, render_info = MVSepReaper.render_spec_to_temp(S.paths, spec)
+  local ok_render, render_err, render_info = MVSepReaper.render_spec_to_temp(spec.paths, spec)
   if not ok_render then
-    local msg = render_err or t("Render failed.")
+    local _, input_error = Submission.input()
+    local msg = input_error or render_err or t("Render failed.")
+    Submission.error = input_error or string.format(t("Check the source and render path, then send again. %s"), msg)
     set_last_error(msg)
     push_warning_once(msg)
     debug_log("time selection immediate render failed err=" .. tostring(msg), 2)
@@ -3824,6 +3813,17 @@ local function render_settings_section()
   if auth_disabled then ImGui.EndDisabled(ctx) end
   ImGui.TextWrapped(ctx, string.format(t("Login status: %s"), tostring(S.auth_status or "")))
 
+  ImGui.SetNextItemWidth(ctx, 110)
+  local changed_rows, rows = ImGui.InputInt(ctx, t("Visible progress rows"), S.visible_rows)
+  if changed_rows then
+    QueueView.invalid_limit = rows < 1
+    if rows >= 1 then
+      S.visible_rows = rows
+      persist_plain(EXTSTATE.visible_rows, tostring(rows))
+    end
+  end
+  if QueueView.invalid_limit then ImGui.TextWrapped(ctx, t("Enter a whole number of rows greater than zero.")) end
+
   ImGui.SeparatorText(ctx, t("Paths"))
   local project_path = S.paths and S.paths.project_path or ""
   if project_path == "" then
@@ -3960,7 +3960,30 @@ local queue_table_last_debug_signature = nil
 
 local function queue_utility_row_is_visible(rec)
   if type(rec) ~= "table" then return false end
-  return tostring(rec.state or "") ~= "ready"
+  return not rec.hidden_from_table and tostring(rec.state or "") ~= "ready"
+end
+
+function QueueView.clearable(row)
+  local rec = row.rec
+  if row.kind ~= "record" or rec.network_job_id or rec._delete_operation_id or rec._cancel_operation_id
+      or rec.create_outcome_uncertain or rec.remote_delete_uncertain or rec.cancel_outcome_uncertain
+      or rec.cancel_reconcile_pending then return false end
+  return rec.state == "canceled" or (rec.state == "ready" and rec.imported == true and rec.remote_removed == true)
+end
+
+function QueueView.render_clear(rows)
+  local available = false
+  for _, row in ipairs(rows) do
+    if QueueView.clearable(row) then available = true break end
+  end
+  if not available then ImGui.BeginDisabled(ctx, true) end
+  if UI_button_clicked("clear_completed", t("Clear completed")) then
+    for _, row in ipairs(rows) do
+      if QueueView.clearable(row) then row.rec.hidden_from_table = true end
+    end
+  end
+  ImGui.SetItemTooltip(ctx, t("Hides jobs with a confirmed remote cancellation, or jobs whose results were added to the project and removed from the server."))
+  if not available then ImGui.EndDisabled(ctx) end
 end
 
 local function build_queue_display_rows()
@@ -3982,13 +4005,15 @@ local function build_queue_display_rows()
   end
 
   for index, rec in ipairs(S.records or {}) do
-    rows[#rows + 1] = {
-      kind = "record",
-      rec = rec,
-      batch_id = tonumber(rec.display_batch_id) or tonumber(rec.id) or 0,
-      batch_order = tonumber(rec.display_batch_order) or index,
-      stable_order = index
-    }
+    if not rec.hidden_from_table then
+      rows[#rows + 1] = {
+        kind = "record",
+        rec = rec,
+        batch_id = tonumber(rec.display_batch_id) or tonumber(rec.id) or 0,
+        batch_order = tonumber(rec.display_batch_order) or index,
+        stable_order = index
+      }
+    end
   end
 
   table.sort(rows, function(a, b)
@@ -4148,51 +4173,130 @@ local function render_add_to_project_mode_control()
   end
 end
 
-local function queue_time_selection_button_state()
-  local default_label = t("Add to que!")
-  local ok_count, selected_count = pcall(r.CountSelectedTracks, 0)
-  if ok_count and tonumber(selected_count) == 1 then
-    local ok_track, selected_track = pcall(r.GetSelectedTrack, 0, 0)
-    if ok_track and track_is_muted(selected_track) then
-      return t("unmute track"), false
+function Submission.render_picker()
+  if UI_button_clicked("use_selected_source", t("Use selected track as source")) then
+    local track = MVSepReaper.selected_source_track(Submission.project)
+    if track then
+      Submission.choose(track)
+    else
+      Submission.pick_error = true
     end
   end
-
-  local spec = MVSepReaper.validate_time_selection_input()
-  local duration = spec and tonumber(spec.duration) or nil
-  if not spec or not duration or duration <= 0.001 then
-    return default_label, false
+  local source = Submission.source
+  local label = source and MVSepReaper.source_is_valid(source) and MVSepReaper.source_label(source.track)
+    or t("Choose a track")
+  if ImGui.BeginCombo(ctx, t("Source track") .. "##mvsep_source", label) then
+    for i = 0, r.CountTracks(Submission.project) - 1 do
+      local track = r.GetTrack(Submission.project, i)
+      local selected = source ~= nil and source.track == track
+      local name = MVSepReaper.source_label(track)
+      -- Dear ImGui treats ## inside a visible label as the start of its hidden ID.
+      if name:find("##", 1, true) then name = name:gsub("#", "#\u{200B}") end
+      if ImGui.Selectable(ctx, name .. "###" .. r.GetTrackGUID(track), selected) then Submission.choose(track) end
+      if selected then ImGui.SetItemDefaultFocus(ctx) end
+    end
+    ImGui.EndCombo(ctx)
   end
+  if Submission.pick_error then
+    ImGui.TextWrapped(ctx, t("Select exactly one track other than the master in REAPER, then click Use selected track as source."))
+  end
+end
 
-  local ok_number, track_number_value = pcall(r.GetMediaTrackInfo_Value, spec.track, "IP_TRACKNUMBER")
-  local track_number = ok_number and tonumber(track_number_value) or nil
-  if not track_number or track_number < 1 then return default_label, false end
+function Submission.indicator(color, message)
+  local caption, tint
+  if color == "green" then caption, tint = t("OK"), 0x65D394FF
+  elseif color == "yellow" then caption, tint = t("Review"), 0xF5C45AFF
+  else caption, tint = t("High risk"), 0xFF8181FF end
+  ImGui.TextColored(ctx, tint, caption)
+  ImGui.SameLine(ctx)
+  ImGui.TextWrapped(ctx, message)
+end
 
-  local track_name = first_utf8_chars(spec.track_name, 15)
-  if track_name == "" then track_name = "Track" end
+function Submission.render_review(spec)
+  ImGui.TextWrapped(ctx, string.format(t("Model: %s (%s)"), spec.model_name, spec.output_format_name))
+  Submission.indicator("green", t("Source track") .. "  " .. spec.source_label)
+  Submission.indicator("green", t("Source mute is off"))
+  Submission.indicator(spec.duration_color, string.format(t("Start %s   End %s   Duration %s"),
+    spec.start_label, spec.end_label, format_selection_duration(spec.duration)))
+  local db = 20 * math.log(spec.gain, 10)
+  local level = db < 0 and db > -0.05 and "<0 dB" or string.format("%.1f dB", db)
+  Submission.indicator(spec.volume_color, string.format(t("Track volume: %s"), level))
+  Submission.indicator(spec.items_color, string.format(t("Overlapping items on source: %d"), spec.item_count))
+  local percent = spec.covered / spec.duration * 100
+  local percent_text = string.format("%.1f%%", percent)
+  if spec.item_count > 0 and percent < 0.1 then percent_text = "<0.1%"
+  elseif percent < 10 and percent >= 9.95 then percent_text = "<10%"
+  elseif spec.coverage_color ~= "green" and percent > 99.9 then percent_text = ">99.9%" end
+  Submission.indicator(spec.coverage_color, string.format(t("Item coverage: %.3f of %.3f s (%s)"),
+    spec.covered, spec.duration, percent_text))
+  if spec.receives > 0 then ImGui.TextWrapped(ctx, string.format(t("Enabled audio receives: %d"), spec.receives)) end
+  if spec.folder then ImGui.TextWrapped(ctx, t("Folder parent")) end
+  if spec.item_count > 0 then
+    Submission.indicator(spec.takes_color, string.format(t("Unmuted items with an active take: %d of %d"),
+      spec.unmuted_takes, spec.item_count))
+    if spec.first_take_name ~= "" then ImGui.TextWrapped(ctx, string.format(t("First take: %s"), spec.first_take_name)) end
+  end
+end
 
-  return string.format(
-    "%s %d:%s,%s",
-    default_label,
-    math.floor(track_number + 0.0001),
-    track_name,
-    format_selection_duration(duration)
-  ), true
+function Submission.confirm()
+  local previous = Submission.pending
+  if not previous then return true end
+  local current, reason = Submission.review()
+  if not current then
+    Submission.error, Submission.pending = reason, nil
+    return true
+  end
+  if not Submission.same_review(previous, current) then
+    Submission.pending, Submission.changed = current, true
+    return false
+  end
+  Submission.pending, Submission.error = nil, nil
+  enqueue_time_selection(current)
+  return true
+end
+
+function Submission.render_controls()
+  Submission.render_picker()
+  local input, reason = Submission.input()
+  if not input then Submission.pending = nil end
+  local popup = t("Confirm MVSep submission") .. "###mvsep_confirm_submission"
+  if not input then ImGui.BeginDisabled(ctx, true) end
+  if UI_button_clicked("queue_action_btn", t("Send for processing")) then
+    Submission.pending, Submission.error = Submission.review()
+    Submission.changed = false
+    if Submission.pending then ImGui.OpenPopup(ctx, popup) end
+  end
+  if not input then ImGui.EndDisabled(ctx) end
+  if reason or Submission.error then ImGui.TextWrapped(ctx, reason or Submission.error) end
+
+  if Submission.pending then ImGui.SetNextWindowSize(ctx, 560, 0, ImGui.Cond_Appearing) end
+  local visible, open = ImGui.BeginPopupModal(ctx, popup, true, ImGui.WindowFlags_AlwaysAutoResize)
+  if visible then
+    if not open or not Submission.pending or ImGui.IsKeyPressed(ctx, ImGui.Key_Escape, false) then
+      Submission.pending = nil
+      ImGui.CloseCurrentPopup(ctx)
+    else
+      if Submission.changed then ImGui.TextWrapped(ctx, t("Inputs changed. Review the updated values and confirm again.")) end
+      Submission.render_review(Submission.pending)
+      if ImGui.Button(ctx, t("Cancel") .. "##dismiss_submission") then
+        Submission.pending = nil
+        ImGui.CloseCurrentPopup(ctx)
+      end
+      ImGui.SetItemDefaultFocus(ctx)
+      ImGui.SameLine(ctx)
+      if UI_button_clicked("confirm_submission", t("I confirm")) and Submission.confirm() then
+        ImGui.CloseCurrentPopup(ctx)
+      end
+    end
+    ImGui.EndPopup(ctx)
+  elseif not open then
+    Submission.pending = nil
+  end
 end
 
 local function render_queue_section()
   ImGui.SeparatorText(ctx, t("Queue"))
-  ImGui.TextWrapped(ctx, t("Select exactly one track, make time selection"))
-
-  local queue_label, input_valid = queue_time_selection_button_state()
-  local queue_disabled = not selected_model() or not input_valid
-  if queue_disabled then ImGui.BeginDisabled(ctx, true) end
-  if UI_button_clicked("queue_action_btn", queue_label) then
-    TelemetryBridge.button_clicked("queue_action_btn", t("Add to que!"))
-    enqueue_time_selection()
-  end
-  if queue_disabled then ImGui.EndDisabled(ctx) end
-
+  Submission.render_controls()
   render_add_to_project_mode_control()
 
   if not ImGui.BeginTable then
@@ -4204,10 +4308,11 @@ local function render_queue_section()
   if #display_rows == 0 then
     log_queue_table_layout(display_rows, hidden_utility_rows, "empty")
     ImGui.TextWrapped(ctx, t("No requests yet."))
+    QueueView.render_clear(display_rows)
     return
   end
 
-  local capped_height = #display_rows > 8
+  local capped_height = #display_rows > S.visible_rows
   local table_flags =
     ImGui.TableFlags_Borders |
     ImGui.TableFlags_RowBg |
@@ -4216,15 +4321,15 @@ local function render_queue_section()
   local height_mode = "natural:" .. tostring(#display_rows)
   if capped_height then
     table_flags = table_flags | ImGui.TableFlags_ScrollY
-    local line_height = ImGui.GetTextLineHeightWithSpacing and ImGui.GetTextLineHeightWithSpacing(ctx)
-      or (ImGui.GetTextLineHeight and ImGui.GetTextLineHeight(ctx))
-      or 20
-    table_height = line_height * 10
-    height_mode = "capped:8"
+    table_height = QueueView.measured_limit == S.visible_rows and QueueView.measured_height
+      or ImGui.GetTextLineHeightWithSpacing(ctx) * (S.visible_rows + 1)
+    height_mode = "capped:" .. tostring(S.visible_rows)
   end
   log_queue_table_layout(display_rows, hidden_utility_rows, height_mode)
 
   if ImGui.BeginTable(ctx, "##mvsep_records_table", 6, table_flags, -1, table_height) then
+    if capped_height and QueueView.scroll_to_newest then ImGui.SetScrollY(ctx, 0) end
+    QueueView.scroll_to_newest = false
     ImGui.TableSetupColumn(ctx, t("State"), ImGui.TableColumnFlags_WidthFixed, 90)
     ImGui.TableSetupColumn(ctx, t("Record"), ImGui.TableColumnFlags_WidthStretch)
     ImGui.TableSetupColumn(ctx, t("Model"), ImGui.TableColumnFlags_WidthFixed, 170)
@@ -4233,11 +4338,21 @@ local function render_queue_section()
     ImGui.TableSetupColumn(ctx, t("Actions"), ImGui.TableColumnFlags_WidthFixed, 190)
     ImGui.TableHeadersRow(ctx)
 
-    for _, row in ipairs(display_rows) do
+    local first_row_y
+    for index, row in ipairs(display_rows) do
       local rec = row.rec
+      ImGui.TableNextRow(ctx)
+      ImGui.TableSetColumnIndex(ctx, 0)
+      -- Successive row starts include wrapped cells, stacked actions and padding.
+      if capped_height and index == 1 then
+        first_row_y = ImGui.GetCursorPosY(ctx)
+      elseif capped_height and index == S.visible_rows + 1 then
+        local _, pad_y = ImGui.GetStyleVar(ctx, ImGui.StyleVar_CellPadding)
+        local header_height = ImGui.GetTextLineHeight(ctx) + 2 * pad_y
+        QueueView.measured_height = header_height + ImGui.GetCursorPosY(ctx) - first_row_y + 2
+        QueueView.measured_limit = S.visible_rows
+      end
       if row.kind == "network" then
-        ImGui.TableNextRow(ctx)
-        ImGui.TableSetColumnIndex(ctx, 0)
         ImGui.TextWrapped(ctx, record_state_label(rec.state))
         ImGui.TableSetColumnIndex(ctx, 1)
         ImGui.TextWrapped(ctx, tostring(rec.label or ""))
@@ -4250,8 +4365,6 @@ local function render_queue_section()
         ImGui.TableSetColumnIndex(ctx, 5)
         ImGui.Text(ctx, "-")
       else
-        ImGui.TableNextRow(ctx)
-        ImGui.TableSetColumnIndex(ctx, 0)
         ImGui.TextWrapped(ctx, record_state_label(rec.state))
         ImGui.TableSetColumnIndex(ctx, 1)
         ImGui.TextWrapped(ctx, tostring(rec.label or ""))
@@ -4299,8 +4412,12 @@ local function render_queue_section()
             if not ok_add then
               local invalid_destination = type(add_info) == "table"
                 and add_info.error_code == "INVALID_DESTINATION_TRACK"
+              local wrong_project = type(add_info) == "table" and add_info.error_code == "WRONG_PROJECT"
+              local uninserted_file = type(add_info) == "table" and add_info.uninserted_file
               local add_message = invalid_destination
                 and t("Starting track is unavailable. Select Mode 1, or select exactly one valid track and choose Mode 2 again.")
+                or wrong_project and t("Return to the project that submitted this job, then add its results.")
+                or uninserted_file and string.format(t("REAPER could not insert %s. Check the destination track and the downloaded file."), uninserted_file)
                 or tostring(add_err or t("Failed to add results to project."))
               TelemetryBridge.finish_record_stage_failed(rec, add_message, "import", {
                 request_label = "mvsep_add_to_project",
@@ -4308,7 +4425,8 @@ local function render_queue_section()
                 inserted_count = tonumber(inserted_count) or 0,
                 destination_error_code = type(add_info) == "table" and add_info.error_code or nil
               })
-              if invalid_destination then
+              if invalid_destination or wrong_project then
+                rec.import_error = add_message
                 rec.last_message = add_message
                 set_last_error(add_message)
                 push_warning_once(add_message)
@@ -4317,6 +4435,7 @@ local function render_queue_section()
               end
             else
               rec.imported = true
+              rec.import_error = nil
               rec.last_message = t("Added to project.")
               TelemetryBridge.finish_record_stage_ok(rec, "import", {
                 request_label = "mvsep_add_to_project",
@@ -4348,8 +4467,8 @@ local function render_queue_section()
               or not all_downloads_complete(rec)
               or rec.created_by_this_tool ~= true
             if delete_disabled then ImGui.BeginDisabled(ctx, true) end
-            if UI_button_clicked("delete_remote_" .. tostring(rec.id), t("Delete remote files"), nil, ctx) then
-              TelemetryBridge.button_clicked("delete_remote_" .. tostring(rec.id), t("Delete remote files"))
+            if UI_button_clicked("delete_remote_" .. tostring(rec.id), t("Remove from server"), nil, ctx) then
+              TelemetryBridge.button_clicked("delete_remote_" .. tostring(rec.id), t("Remove from server"))
               local ok_delete, delete_err = submit_delete_for_record(rec)
               if not ok_delete and delete_err then
                 set_last_error(delete_err)
@@ -4364,6 +4483,7 @@ local function render_queue_section()
 
     ImGui.EndTable(ctx)
   end
+  QueueView.render_clear(display_rows)
 end
 
 local function render_telemetry_section()
@@ -4591,6 +4711,7 @@ end
 -- End offline Help controller.
 
 local function gui_loop()
+  Submission.sync_project()
   local now_t = r.time_precise()
   TelemetryBridge.safe_tick(now_t)
   Jobs.tick_all(now_t)

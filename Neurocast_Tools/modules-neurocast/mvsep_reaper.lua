@@ -48,26 +48,11 @@ local function get_selected_track()
   return track, nil
 end
 
-local function get_time_selection()
-  local start_pos, end_pos = r.GetSet_LoopTimeRange(false, false, 0, 0, false)
-  start_pos = tonumber(start_pos) or 0
-  end_pos = tonumber(end_pos) or 0
-  local duration = end_pos - start_pos
-  if duration <= 0 then
-    return nil, "Please set a non-empty time selection."
-  end
-  return {
-    start_time = start_pos,
-    end_time = end_pos,
-    duration = duration
-  }, nil
-end
-
-local function snapshot_selected_tracks()
+local function snapshot_selected_tracks(project)
   local tracks = {}
-  local count = selected_track_count()
+  local count = project and r.CountSelectedTracks2(project, true) or selected_track_count()
   for i = 0, count - 1 do
-    local track = r.GetSelectedTrack(0, i)
+    local track = project and r.GetSelectedTrack2(project, i, true) or r.GetSelectedTrack(0, i)
     if validate_track_ptr(track) then
       tracks[#tracks + 1] = track
     end
@@ -75,7 +60,17 @@ local function snapshot_selected_tracks()
   return tracks
 end
 
-local function restore_selected_tracks(tracks)
+local function restore_selected_tracks(tracks, project)
+  if project then
+    if not r.ValidatePtr2(0, project, "ReaProject*") then return end
+    for i = r.CountSelectedTracks2(project, true) - 1, 0, -1 do
+      r.SetTrackSelected(r.GetSelectedTrack2(project, i, true), false)
+    end
+    for _, track in ipairs(tracks) do
+      if r.ValidatePtr2(project, track, "MediaTrack*") then r.SetTrackSelected(track, true) end
+    end
+    return
+  end
   r.Main_OnCommand(40297, 0)
   for _, track in ipairs(tracks or {}) do
     if validate_track_ptr(track) then
@@ -136,8 +131,11 @@ local function region_matrix_render_profile(output_dir, pattern)
   return profile
 end
 
-local function render_selected_track_bounds(track, output_dir, file_stem, start_time, end_time)
-  if not validate_track_ptr(track) then
+local MIN_SOURCE_GAIN = 0.001 -- -60 dB, inclusive
+
+local function render_selected_track_bounds(spec, output_dir, file_stem)
+  local track = spec.track
+  if not MVSepReaper.source_is_valid(spec) then
     return false, "Track is missing or invalid.", nil
   end
   if type(output_dir) ~= "string" or output_dir == "" then
@@ -147,36 +145,31 @@ local function render_selected_track_bounds(track, output_dir, file_stem, start_
     return false, "Missing output file name.", nil
   end
 
-  start_time = tonumber(start_time) or 0
-  end_time = tonumber(end_time) or 0
-  if end_time <= start_time then
-    return false, "Render bounds are invalid.", nil
-  end
-
   local ok_output, output_err = Files.ensure_output_dir(output_dir)
   if not ok_output then
     return false, output_err or "Cannot write to output directory.", nil
   end
 
-  local old_selected_tracks = snapshot_selected_tracks()
+  local old_selected_tracks = snapshot_selected_tracks(spec.project)
   local profile = time_selection_render_profile(output_dir, file_stem)
   local ok_render, render_err = RenderSettings.with_render_settings(profile, function()
-    local ok_work, work_err = xpcall(function()
-      r.Main_OnCommand(40297, 0)
-      r.SetMediaTrackInfo_Value(track, "I_SELECTED", 1)
-      r.Main_OnCommand(RENDER_PROJECT_ACTION, 0)
-    end, function(err)
-      return debug.traceback(err, 2)
-    end)
-
-    restore_selected_tracks(old_selected_tracks)
-    if not ok_work then
-      return false, tostring(work_err), nil
+    if not MVSepReaper.source_is_valid(spec) or r.GetMediaTrackInfo_Value(track, "B_MUTE") ~= 0 then
+      return false, "Source track is missing or muted."
     end
+    if r.GetMediaTrackInfo_Value(track, "D_VOL") < MIN_SOURCE_GAIN then
+      return false, "Raise the source track volume to at least -60 dB in REAPER."
+    end
+    local start_time, end_time = r.GetSet_LoopTimeRange2(spec.project, false, false, 0, 0, false)
+    if start_time ~= spec.start_time or end_time ~= spec.end_time then return false, "Time selection changed before render." end
+    r.SetOnlyTrackSelected(track)
+    if r.CountSelectedTracks2(spec.project, true) ~= 1 or r.GetSelectedTrack2(spec.project, 0, true) ~= track then
+      return false, "REAPER could not select the reviewed source for rendering."
+    end
+    r.Main_OnCommand(RENDER_PROJECT_ACTION, 0)
     return true, "ok", nil
   end)
 
-  restore_selected_tracks(old_selected_tracks)
+  restore_selected_tracks(old_selected_tracks, spec.project)
 
   if not ok_render then
     return false, tostring(render_err), nil
@@ -241,25 +234,93 @@ function MVSepReaper.ensure_settings_dir(paths)
   return Files.ensure_output_dir(paths.settings_dir)
 end
 
-function MVSepReaper.validate_time_selection_input()
-  local track, track_err = get_selected_track()
-  if not track then return nil, track_err end
-  local range, range_err = get_time_selection()
-  if not range then return nil, range_err end
+function MVSepReaper.source_is_valid(source)
+  return source ~= nil and source.project == r.EnumProjects(-1)
+    and r.ValidatePtr2(source.project, source.track, "MediaTrack*")
+    and r.GetTrackGUID(source.track) == source.guid
+end
 
-  local current_track_name = track_name(track)
-  local clean_track_name = current_track_name ~= "" and current_track_name or "Track"
+function MVSepReaper.source_label(track)
+  local _, name = r.GetTrackName(track)
+  local number = r.GetMediaTrackInfo_Value(track, "IP_TRACKNUMBER")
+  return string.format("#%d %s", number, name), name
+end
 
+function MVSepReaper.selected_source_track(project)
+  if r.CountSelectedTracks2(project, true) ~= 1 then return nil end
+  local track = r.GetSelectedTrack2(project, 0, false)
+  if track and r.ValidatePtr2(project, track, "MediaTrack*") then return track end
+end
+
+function MVSepReaper.submission_range(source)
+  if not MVSepReaper.source_is_valid(source) then return nil, "source" end
+  local track = source.track
+  local label, name = MVSepReaper.source_label(track)
+  if r.GetMediaTrackInfo_Value(track, "B_MUTE") ~= 0 then return nil, "muted", label end
+  local gain = r.GetMediaTrackInfo_Value(track, "D_VOL")
+  if gain < MIN_SOURCE_GAIN then return nil, "volume", label end
+  local first, last = r.GetSet_LoopTimeRange2(source.project, false, false, 0, 0, false)
+  if last <= first + 0.001 then return nil, "range" end
   return {
-    mode = "time_selection",
-    track = track,
-    track_name = clean_track_name,
-    start_time = range.start_time,
-    end_time = range.end_time,
-    duration = range.duration,
-    record_label = clean_track_name .. " / time selection",
-    source_label = clean_track_name
-  }, nil
+    mode = "time_selection", project = source.project, track = track, guid = source.guid,
+    track_name = name, source_label = label, record_label = label, gain = gain,
+    start_time = first, end_time = last, duration = last - first
+  }
+end
+
+-- Only opening and confirming scan the items and receives.
+function MVSepReaper.inspect_submission(spec)
+  local track, first, last = spec.track, spec.start_time, spec.end_time
+  spec.volume_color = spec.gain < 1 and "yellow" or "green"
+  spec.start_label = r.format_timestr_pos(first, "", -1)
+  spec.end_label = r.format_timestr_pos(last, "", -1)
+  spec.duration_color = last < first + 1 and "yellow" or "green"
+  spec.unmuted_takes, spec.first_take_name, spec.covered = 0, "", 0
+  spec.folder = r.GetMediaTrackInfo_Value(track, "I_FOLDERDEPTH") == 1
+  spec.receives = 0
+  for i = 0, r.GetTrackNumSends(track, -1) - 1 do
+    if r.GetTrackSendInfo_Value(track, -1, i, "B_MUTE") == 0
+        and r.GetTrackSendInfo_Value(track, -1, i, "I_SRCCHAN") >= 0
+        and r.GetTrackSendInfo_Value(track, -1, i, "D_VOL") > 0 then
+      spec.receives = spec.receives + 1
+    end
+  end
+  local spans = {}
+  for i = 0, r.CountTrackMediaItems(track) - 1 do
+    local item = r.GetTrackMediaItem(track, i)
+    local pos = r.GetMediaItemInfo_Value(item, "D_POSITION")
+    local left = math.max(first, pos)
+    local right = math.min(last, pos + r.GetMediaItemInfo_Value(item, "D_LENGTH"))
+    if right > left then
+      spans[#spans + 1] = {left, right}
+      local take = r.GetActiveTake(item)
+      if take and r.GetMediaItemInfo_Value(item, "B_MUTE") == 0 then
+        if spec.unmuted_takes == 0 then spec.first_take_name = r.GetTakeName(take) or "" end
+        spec.unmuted_takes = spec.unmuted_takes + 1
+      end
+    end
+  end
+  spec.item_count = #spans
+  table.sort(spans, function(a, b) return a[1] < b[1] end)
+  local left, right
+  for _, span in ipairs(spans) do
+    if right and span[1] > right then
+      spec.covered = spec.covered + (right - left)
+      left, right = nil, nil
+    end
+    left = left or span[1]
+    right = math.max(right or span[2], span[2])
+  end
+  if right then spec.covered = spec.covered + (right - left) end
+  local sparse_color = (spec.folder or spec.receives > 0) and "yellow" or "red"
+  spec.items_color = #spans == 0 and sparse_color or "green"
+  spec.coverage_color = "yellow"
+  if left == first and right == last then spec.coverage_color = "green"
+  elseif spec.covered < spec.duration * 0.1 then spec.coverage_color = sparse_color end
+  if spec.unmuted_takes == 0 then spec.takes_color = "red"
+  elseif spec.unmuted_takes == #spans then spec.takes_color = "green"
+  else spec.takes_color = "yellow" end
+  return spec
 end
 
 local MODERN_REGION_API_NAMES = {
@@ -772,11 +833,9 @@ function MVSepReaper.render_spec_to_temp(paths, spec)
 
   local file_stem = build_render_file_stem(spec)
   local ok_render, render_msg, output_path = render_selected_track_bounds(
-    spec.track,
+    spec,
     paths.tmp_dir,
-    file_stem,
-    spec.start_time,
-    spec.end_time
+    file_stem
   )
   if not ok_render then
     return false, render_msg, nil
@@ -1046,10 +1105,28 @@ local function import_failure_info(error_code, placement_mode, mutation_started)
   }
 end
 
+local function insert_download_on_track(path, track)
+  local before = r.CountTrackMediaItems(track)
+  local existing_items = {}
+  for i = 0, before - 1 do existing_items[r.GetTrackMediaItem(track, i)] = true end
+  r.InsertMedia(path, 0)
+  local after = r.CountTrackMediaItems(track)
+  if after > before then return true end
+  -- REAPER may trim or replace existing items when inserting on an occupied track.
+  for i = 0, after - 1 do
+    if not existing_items[r.GetTrackMediaItem(track, i)] then return true end
+  end
+  return false
+end
+
 function MVSepReaper.import_downloads(record, placement)
   if type(record) ~= "table" then
     return false, "record is required", 0,
       import_failure_info("INVALID_RECORD", nil, false)
+  end
+  if record.project and record.project ~= r.EnumProjects(-1) then
+    return false, "Return to the project that submitted this job.", 0,
+      import_failure_info("WRONG_PROJECT", nil, false)
   end
   if type(record.downloads) ~= "table" or #record.downloads == 0 then
     return false, "No downloaded files are available.", 0,
@@ -1064,15 +1141,12 @@ function MVSepReaper.import_downloads(record, placement)
       import_failure_info("INVALID_PLACEMENT_MODE", placement_mode, false)
   end
 
-  local valid_downloads = {}
   for _, download in ipairs(record.downloads) do
-    if type(download) == "table" and type(download.local_path) == "string" and download.local_path ~= "" and r.file_exists(download.local_path) then
-      valid_downloads[#valid_downloads + 1] = download
+    if type(download) ~= "table" or type(download.local_path) ~= "string"
+        or download.local_path == "" or not r.file_exists(download.local_path) then
+      return false, "Downloaded files are missing on disk.", 0,
+        import_failure_info("DOWNLOADS_MISSING", placement_mode, false)
     end
-  end
-  if #valid_downloads == 0 then
-    return false, "Downloaded files are missing on disk.", 0,
-      import_failure_info("DOWNLOADS_MISSING", placement_mode, false)
   end
 
   local starting_track_index = nil
@@ -1084,7 +1158,7 @@ function MVSepReaper.import_downloads(record, placement)
       return false, "Starting destination track is missing or invalid.", 0,
         import_failure_info("INVALID_DESTINATION_TRACK", placement_mode, false)
     end
-    for download_index = 1, #valid_downloads do
+    for download_index = 1, #record.downloads do
       local destination_index = starting_track_index + download_index - 1
       if destination_index < initial_track_count then
         local destination_track = r.GetTrack(0, destination_index)
@@ -1102,6 +1176,7 @@ function MVSepReaper.import_downloads(record, placement)
   local old_cursor = r.GetCursorPosition()
   local old_selected_tracks = snapshot_selected_tracks()
   local inserted_count = 0
+  local uninserted_file
   local undo_started = false
   local refresh_started = false
 
@@ -1115,7 +1190,7 @@ function MVSepReaper.import_downloads(record, placement)
       and resolve_source_insert_index(record)
       or nil
 
-    for download_index, download in ipairs(valid_downloads) do
+    for download_index, download in ipairs(record.downloads) do
       local destination_track, create_err
       if placement_mode == IMPORT_MODE_STARTING_AT_TRACK then
         local planned_destination = starting_track_plan[download_index] or {}
@@ -1138,7 +1213,10 @@ function MVSepReaper.import_downloads(record, placement)
       r.Main_OnCommand(40297, 0)
       r.SetMediaTrackInfo_Value(destination_track, "I_SELECTED", 1)
       r.SetEditCurPos(tonumber(record.track_position) or 0, false, false)
-      r.InsertMedia(download.local_path, 0)
+      if not insert_download_on_track(download.local_path, destination_track) then
+        uninserted_file = download.local_path
+        error("REAPER did not add this file to the destination track: " .. uninserted_file)
+      end
       download.imported = true
       inserted_count = inserted_count + 1
     end
@@ -1153,8 +1231,9 @@ function MVSepReaper.import_downloads(record, placement)
   r.UpdateArrange()
 
   if not ok_import then
-    return false, tostring(import_err), inserted_count,
-      import_failure_info("IMPORT_FAILED", placement_mode, undo_started)
+    local info = import_failure_info("IMPORT_FAILED", placement_mode, undo_started)
+    info.uninserted_file = uninserted_file
+    return false, tostring(import_err), inserted_count, info
   end
 
   return true, "ok", inserted_count, {

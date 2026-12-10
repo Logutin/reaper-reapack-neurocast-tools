@@ -1,14 +1,14 @@
-status: published_limited_internal_verified
+status: limited_internal_candidate
 schema_version: 1
 package:
   display_name: Neurocast Tools
   slug: Neurocast_Tools
-  version: 0.1.12
+  version: 0.1.13
   architecture: one_metapackage
   installable: true
 source:
   repository: https://github.com/Logutin/auphonic-mt
-  commit: 82c91b2555af8fb4a532000383e6a565fc4cefec
+  commit: 240a06d7feace02378f6b7f48d369dd75e453cac
   tracked_lua_count: 63
   tracked_lua_policy: Pinned source clean-filter bytes; changed Lua exact; unchanged historical payload bytes preserved.
 local_windows_release_inputs:
@@ -616,8 +616,8 @@ payload:
   - darwin64
   - darwin-arm64
   role: support_file
-  size_bytes: 48635
-  sha256: 29783546a04551e58aa4bf045171d7b5d1bb9950a664229124c6cba5b1bb7515
+  size_bytes: 58339
+  sha256: 09a6464fb7b4221300fdce3b81cd2c05503f8a6c19529a6b5a1ad04d6b47e27c
 - source: auphonic-mt:scr/manuals/2026-10-28_neurocast_script_aligner_tool_manual_ru.html
   destination: Neurocast_Tools/manuals/2026-10-28_neurocast_script_aligner_tool_manual_ru.html
   platforms:

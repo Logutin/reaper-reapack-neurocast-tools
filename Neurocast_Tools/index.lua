@@ -1,12 +1,12 @@
 -- @description Neurocast Tools
--- @version 0.1.12
+-- @version 0.1.13
 -- @author Slava Logutin
 -- @metapackage
--- @changelog MVSEP v0.2.3 shows your personal MVSep balance above Output format and explains wallet states in the Russian Help manual.
+-- @changelog MVSep v0.2.6 confirms the source track and time selection before rendering. Clear completed hides confirmed cancellations and jobs whose stems were imported and removed from the server.
 -- @about
 --   Neurocast Tools for Windows x64, macOS x86_64, and macOS ARM64, including the local DOCX importer.
 --   ReaImGui is an external prerequisite. Package minimum: REAPER 7.72+.
---   Limited-internal package. Includes the personal balance display in MVSEP v0.2.3.
+--   Limited-internal package. Includes MVSep v0.2.6 with explicit source selection, track volume checks, and a configurable progress table.
 -- @link https://github.com/Logutin/reaper-reapack-neurocast-tools
 -- @provides
 --   [win64] modules-neurocast/offline_manual.lua
