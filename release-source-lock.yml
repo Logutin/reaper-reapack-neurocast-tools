@@ -133,7 +133,7 @@ validated_toolchain:
   reapack_index: 1.2.6
   pandoc: 3.10.2
   git: 2.55.0.windows.3
-status: candidate_pending_packaged_windows_check
+status: candidate_owner_smoke_passed
 seven_zip_upstream:
   version: '26.03'
   release_date: 2026-09-03
