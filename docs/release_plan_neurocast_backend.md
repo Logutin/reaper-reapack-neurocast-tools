@@ -1,8 +1,8 @@
 # Neurocast-backend ReaPack release plan
 
-> **December 10, 2026.** The [0.1.13 candidate](2026-12-10_package_0.1.13.md) is staged locally for the 18:00 Moscow team release target.
+> **December 10, 2026.** Team package 0.1.13 with MVSep v0.2.6 was published at 17:41 Moscow time after the packaged Windows check. The ordinary feed and all 79 downloads passed verification. [Release record](2026-12-10_package_0.1.13.md)
 
-> **December 4, 2026.** The current limited-internal package is [0.1.12 with MVSEP v0.2.3](2026-12-04_package_0.1.12.md). The owner accepted the packaged Windows balance and Russian Help checks.
+> **December 4, 2026.** The previous limited-internal package was [0.1.12 with MVSEP v0.2.3](2026-12-04_package_0.1.12.md). The owner accepted the packaged Windows balance and Russian Help checks.
 
 > Source snapshot: 2026-08-29, based on `auphonic-mt` commit
 > `238097e631e0cbf6e9c687dab09184649864fc6a`. The package source tree is

@@ -1,10 +1,12 @@
 # Neurocast Tools
 
-**Neurocast Tools 0.1.12** is the December 4 limited-internal release for selected team members. Install or update through the [ReaPack feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml). The package requires REAPER 7.72+ and ReaImGui.
+**Neurocast Tools 0.1.13** is the December 10 limited-internal release for selected team members. The package requires REAPER 7.72+ and ReaImGui. Existing subscribers can update through **ReaPack → Synchronize packages**. [Team feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml)
 
-The December 10 **0.1.13 candidate** contains MVSep v0.2.6 and updated Russian Help. The owner passed the packaged Windows check and approved the release for 18:00 Moscow time. [Release record](docs/2026-12-10_package_0.1.13.md)
+## Current release 0.1.13
 
-## Current release 0.1.12
+MVSep v0.2.6 lets you choose the source track and review it with the time selection before rendering. **Clear completed** clears confirmed cancellations and successful jobs whose results were added to the project and removed from the server. The owner verified the installed Windows action and Russian Help. The team release went live at 17:41 Moscow time. [Release record](docs/2026-12-10_package_0.1.13.md)
+
+## Previous release 0.1.12
 
 Run **mvsep_tool.lua** from the Main action list. MVSEP v0.2.3 shows your personal MVSep balance above **Output format**. The owner verified the displayed production balance and Russian **Help** in the packaged Windows installation. The installed receipt and all 77 Windows files matched the frozen package, with 14 Main actions registered exactly once. See the [release record](docs/2026-12-04_package_0.1.12.md).
 
