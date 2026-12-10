@@ -4,7 +4,9 @@
 
 ## Current release 0.1.13
 
-MVSep v0.2.6 lets you choose the source track and review it with the time selection before rendering. **Clear completed** clears confirmed cancellations and successful jobs whose results were added to the project and removed from the server. The owner verified the installed Windows action and Russian Help. The team release went live at 17:41 Moscow time. [Release record](docs/2026-12-10_package_0.1.13.md)
+From Main actions, run the installed **mvsep_tool.lua**. Choose **Source track** in MVSep or select one track in REAPER and click **Use selected track as source**. **Send for processing** opens a review of that track and the time selection. **I confirm** starts rendering.
+
+**Clear completed** removes confirmed cancellations. For jobs with results, the row can be cleared after **Add to project** succeeds and **Remove from server** is confirmed. Open **Help** in MVSep for the Russian instructions included in 0.1.13. [Maintained Russian manual](https://github.com/Logutin/auphonic-mt/blob/main/scr/manuals/2026-10-28_mvsep_tool_manual_ru.html) · [Release record](docs/2026-12-10_package_0.1.13.md)
 
 ## Previous release 0.1.12
 
