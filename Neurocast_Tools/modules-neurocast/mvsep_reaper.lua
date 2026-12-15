@@ -832,6 +832,12 @@ function MVSepReaper.render_spec_to_temp(paths, spec)
   end
 
   local file_stem = build_render_file_stem(spec)
+  -- A previous Free ticket can still own the export when a timestamp repeats.
+  local original, suffix = file_stem, 0
+  while r.file_exists(Util.path_join(paths.tmp_dir, file_stem .. ".flac")) do
+    suffix = suffix + 1
+    file_stem = original .. "_" .. suffix
+  end
   local ok_render, render_msg, output_path = render_selected_track_bounds(
     spec,
     paths.tmp_dir,

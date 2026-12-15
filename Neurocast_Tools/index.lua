@@ -1,12 +1,12 @@
 -- @description Neurocast Tools
--- @version 0.1.13
+-- @version 0.1.14
 -- @author Slava Logutin
 -- @metapackage
--- @changelog MVSep v0.2.6 confirms the source track and time selection before rendering. Clear completed hides confirmed cancellations and jobs whose stems were imported and removed from the server.
+-- @changelog MVSep v0.3.4 starts in Free. Queue multiple jobs and keep the window open for automatic uploads. Paid runs independently and shows estimated credits before confirmation.
 -- @about
 --   Neurocast Tools for Windows x64, macOS x86_64, and macOS ARM64, including the local DOCX importer.
 --   ReaImGui is an external prerequisite. Package minimum: REAPER 7.72+.
---   Limited-internal package. Includes MVSep v0.2.6 with explicit source selection, track volume checks, and a configurable progress table.
+--   Limited-internal package. MVSep displays shared Free quota and per-model limits. Waiting audio stays on your computer until its turn.
 -- @link https://github.com/Logutin/reaper-reapack-neurocast-tools
 -- @provides
 --   [win64] modules-neurocast/offline_manual.lua
@@ -68,6 +68,7 @@
 --   [win64] modules-neurocast/neurocast_script_aligner_tool_languages.lua
 --   [win64] modules-neurocast/mvsep_api.lua
 --   [win64] modules-neurocast/mvsep_api_via_neurocast.lua
+--   [win64] modules-neurocast/mvsep_fingerprint.lua
 --   [win64] modules-neurocast/mvsep_model_options.lua
 --   [win64] modules-neurocast/mvsep_reaper.lua
 --   [win64] modules-neurocast/mvsep_tool_languages.lua
@@ -145,6 +146,7 @@
 --   [darwin64] modules-neurocast/neurocast_script_aligner_tool_languages.lua
 --   [darwin64] modules-neurocast/mvsep_api.lua
 --   [darwin64] modules-neurocast/mvsep_api_via_neurocast.lua
+--   [darwin64] modules-neurocast/mvsep_fingerprint.lua
 --   [darwin64] modules-neurocast/mvsep_model_options.lua
 --   [darwin64] modules-neurocast/mvsep_reaper.lua
 --   [darwin64] modules-neurocast/mvsep_tool_languages.lua
@@ -216,6 +218,7 @@
 --   [darwin-arm64] modules-neurocast/neurocast_script_aligner_tool_languages.lua
 --   [darwin-arm64] modules-neurocast/mvsep_api.lua
 --   [darwin-arm64] modules-neurocast/mvsep_api_via_neurocast.lua
+--   [darwin-arm64] modules-neurocast/mvsep_fingerprint.lua
 --   [darwin-arm64] modules-neurocast/mvsep_model_options.lua
 --   [darwin-arm64] modules-neurocast/mvsep_reaper.lua
 --   [darwin-arm64] modules-neurocast/mvsep_tool_languages.lua

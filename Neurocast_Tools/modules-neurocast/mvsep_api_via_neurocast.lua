@@ -7,6 +7,12 @@ local Parser = require("modules-neurocast.mvsep_api")
 local PRODUCTION_BASE_URL = "https://reaper.neurocast.tech"
 local DEVELOPMENT_BASE_URL = "http://localhost:3002"
 local ROUTES = {
+  free_quota = "/api/mvsep/free/quota",
+  free_reserve = "/api/mvsep/free/jobs",
+  free_status = "/api/mvsep/free/jobs/{id}",
+  free_upload = "/api/mvsep/free/jobs/{id}/upload",
+  free_cancel = "/api/mvsep/free/jobs/{id}/cancel",
+  free_delete = "/api/mvsep/free/jobs/{id}/delete",
   balance = "/api/mvsep/balance",
   algorithms = "/api/mvsep/algorithms",
   create = "/api/mvsep/separation/create",
@@ -15,7 +21,8 @@ local ROUTES = {
   cancel = "/api/mvsep/separation/cancel",
   delete = "/api/mvsep/separation/delete"
 }
-local JOB_BALANCE_ENDPOINTS = { create = true, status = true, cancel = true, delete = true }
+local JOB_BALANCE_ENDPOINTS = { create = true, status = true, cancel = true, delete = true,
+  free_reserve = true, free_status = true, free_upload = true, free_cancel = true, free_delete = true }
 
 local function trim(value)
   return tostring(value or ""):match("^%s*(.-)%s*$")
@@ -139,11 +146,14 @@ local function scopes_query(scopes)
   return table.concat(values, ",")
 end
 
-local function mutation_is_uncertain(http_code, parsed_error)
+local function mutation_is_uncertain(result, parsed_error)
   local reported = trim(parsed_error and parsed_error.mutation_outcome or ""):lower()
   if reported ~= "" then return reported == "uncertain" or reported == "unknown" end
-  local status = tonumber(http_code)
-  return status == nil or status == 408 or status >= 500
+  local status = tonumber(result and result.http_code)
+  -- An incomplete transfer may retain a 1xx or 2xx status even though
+  -- curl lost the receipt. Only a parsed response can confirm the outcome.
+  return not status or status == 0 or status == 408 or status >= 500
+    or (result.ok == false and status >= 100 and status < 300)
 end
 
 function MVSepViaNeurocast.production_base_url()
@@ -209,6 +219,7 @@ function MVSepViaNeurocast.create_client(opts)
       curl_exitcode = tonumber(result and result.exitcode),
       error = parsed_error.message or (result and result.err) or "Studio Neurocast request failed.",
       code = parsed_error.code,
+      quota = parsed_error.quota,
       failure_type = parsed_error.failure_type,
       mutation_outcome = parsed_error.mutation_outcome,
       upstream_status = parsed_error.upstream_status,
@@ -237,7 +248,7 @@ function MVSepViaNeurocast.create_client(opts)
     if mutating and result and result.request_not_sent == true then
       payload.mutation_outcome = payload.mutation_outcome or "not_started"
       payload.outcome_uncertain = false
-    elseif mutating and mutation_is_uncertain(payload.http_code, parsed_error) then
+    elseif mutating and mutation_is_uncertain(result, parsed_error) then
       payload.mutation_outcome = payload.mutation_outcome or "uncertain"
       payload.outcome_uncertain = true
     end
@@ -261,7 +272,7 @@ function MVSepViaNeurocast.create_client(opts)
         safe_callback(on_done, failure_payload(endpoint, result, mutating))
         return
       end
-      local parsed, parse_err, api_error, parse_meta = parser_fn(result.body)
+      local parsed, parse_err, api_error, parse_meta = parser_fn(result.body, result.http_code)
       if not parsed then
         local payload = failure_payload(endpoint, {
           body = result.body,
@@ -300,6 +311,65 @@ function MVSepViaNeurocast.create_client(opts)
       return nil, submit_err
     end
     return job
+  end
+
+  -- Free has its own lifecycle. Only the download relay is shared with Paid.
+  -- Keep the template in diagnostics, never the ticket ID, selection or key.
+  function client.build_free_request(action, spec)
+    local route = ROUTES["free_" .. action]
+    if not route or type(spec) ~= "table" then return nil, "Invalid Free operation." end
+    local get = action == "quota" or action == "status"
+    local request = { route=route, path=route, method=get and "GET" or "POST",
+      label="mvsep_free_" .. action, timeout_sec=action == "upload" and 5000 or 60 }
+    if action == "reserve" or (action == "quota" and spec.model_sep_type) then
+      local sep = trim(spec.model_sep_type)
+      local code = output_format_code(spec.output_format_name)
+      local fields, err = dynamic_form_fields(spec.field_values)
+      if not fields then return nil, err end
+      if not sep:match("^%d+$") or not code or tonumber(code) > 3 then return nil, "Invalid Free selection." end
+      if action == "quota" then
+        local query = { "sep_type=" .. sep, "output_format=" .. code }
+        for _,field in ipairs(fields) do query[#query+1] = field.name .. "=" .. url_encode(field.value) end
+        request.path = route .. "?" .. table.concat(query, "&")
+      else
+        local key, digest, size = spec.confirmation_key, spec.audio_sha256, spec.audio_bytes
+        if type(key) ~= "string" or #key < 16 or #key > 128 or not key:match("^[%w%._%-]+$")
+            or type(digest) ~= "string" or #digest ~= 64 or not digest:match("^[a-f0-9]+$")
+            or type(size) ~= "number" or size < 1 or size > 100000000 or size % 1 ~= 0 then
+          return nil, "Invalid Free export or confirmation key."
+        end
+        local body = {sep_type=sep, output_format=code, is_demo="0", audio_bytes=size, audio_sha256=digest}
+        for _,field in ipairs(fields) do body[field.name] = field.value end
+        request.json_payload_tbl = body
+      end
+    elseif action ~= "quota" then
+      if not Parser.valid_free_id(spec.ticket_id) then return nil, "Invalid Free ticket ID." end
+      request.path = route:gsub("{id}", spec.ticket_id)
+      if action == "upload" then
+        local path, err = validate_nonempty(spec.input_path, "audiofile", false)
+        if not path then return nil, err end
+        request.form_fields = {{name="audiofile", filepath=path, content_type="application/octet-stream"}}
+      end
+    end
+    local req, err = request_for(client, request)
+    if req and action == "reserve" then req.headers["Idempotency-Key"] = spec.confirmation_key end
+    return req, err
+  end
+
+  function client.submit_free(action, spec, callback, options)
+    local req, err = client.build_free_request(action, spec)
+    if not req then
+      safe_callback(callback, {ok=false, error=err, mutation_outcome="not_started"})
+      return nil, err
+    end
+    local expected = action == "reserve" and 202 or 200
+    local id = spec.ticket_id
+    local function parse(body, status)
+      if tonumber(status) ~= expected then return nil, "Unexpected Free response status." end
+      if action == "quota" then return Parser.parse_free_quota(body) end
+      return Parser.parse_free_receipt(body, id)
+    end
+    return submit_json("free_" .. action, req, parse, callback, options, req.method == "POST")
   end
 
   function client.build_get_algorithms_request(scopes)

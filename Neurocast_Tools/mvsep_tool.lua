@@ -79,7 +79,7 @@ local function require_project_module(name)
   return mod_or_err
 end
 
-local SCRIPT_VERSION = "v0.2.6"
+local SCRIPT_VERSION = "v0.3.4"
 local TOOLSET_VERSION = "v0.2.1"
 
 local Util = require_project_module("modules-neurocast.Util")
@@ -128,6 +128,8 @@ local NeurocastAuth = require_project_module("modules-neurocast.neurocast_auth")
 if not NeurocastAuth then return end
 local MVSepModelOptions = require_project_module("modules-neurocast.mvsep_model_options")
 if not MVSepModelOptions then return end
+local Fingerprint = require_project_module("modules-neurocast.mvsep_fingerprint")
+if not Fingerprint then return end
 local MVSepReaper = require_project_module("modules-neurocast.mvsep_reaper")
 if not MVSepReaper then return end
 local Telemetry = require_project_module("modules-neurocast.Telemetry")
@@ -247,6 +249,7 @@ local CFG = {
   curl = resolve_curl_path(),
   project_folder_name = "mvsep_data",
   tmp_dir = "",
+  max_concurrent_jobs = 12,
   poll_interval_sec = 15.0,
   initial_poll_delay_sec = 5.0,
   button_cooldown_sec = 1.1
@@ -288,6 +291,7 @@ local S = {
   auth_request_inflight = false,
   auth_status = t("Signed out"),
   backend_base_url_override = "",
+  processing_mode = "free",
   output_format_name = MVSepAPI.DEFAULT_OUTPUT_FORMAT_NAME,
   concurrency = MIN_CONCURRENCY,
   visible_rows = 10,
@@ -313,6 +317,7 @@ local S = {
 
 local button_last_click_at = {}
 local TelemetryBridge = {}
+local Free = {}
 local Submission = {}
 local QueueView = {}
 
@@ -558,6 +563,7 @@ function TelemetryBridge.record_payload(rec, extra)
     payload.network_key = tostring(rec.network_key or "")
     payload.failed_stage = tostring(rec.failed_stage or "")
     payload.input_mode = tostring(rec.input_mode or rec.mode or "")
+    payload.processing_mode = rec.processing_mode
     payload.track_name = tostring(rec.track_name or "")
     payload.track_position = rec.track_position
     payload.start_time = rec.start_time
@@ -1018,11 +1024,12 @@ local function refresh_project_relative_paths()
   S.paths = MVSepReaper.create_runtime_paths({
     project_folder_name = CFG.project_folder_name
   })
-  CFG.tmp_dir = S.paths.tmp_dir
   return S.paths
 end
 
-refresh_project_relative_paths()
+-- Keep curl in the initialized session directory. Switching tabs updates
+-- render/result paths only, including when the new tab has no temp folder.
+CFG.tmp_dir = refresh_project_relative_paths().tmp_dir
 local startup_runtime_dirs_ok, startup_runtime_dirs_err = MVSepReaper.ensure_runtime_dirs(S.paths)
 if not startup_runtime_dirs_ok then
   push_warning_once(startup_runtime_dirs_err)
@@ -1042,6 +1049,7 @@ local function persist_plain(key, value)
   if not ok_set then
     Util.msg("Failed to persist " .. tostring(key) .. ": " .. tostring(err), 2)
   end
+  return ok_set, err
 end
 
 local function load_plain(key)
@@ -1145,6 +1153,8 @@ local function copy_favorites_map(source)
 end
 
 local function load_ui_state_on_startup()
+  -- Paid is an explicit choice for this run, even after upgrading from a saved Paid preference.
+  S.processing_mode = "free"
   S.output_format_name = load_plain(EXTSTATE.output_format_name) or S.output_format_name
   S.concurrency = normalize_concurrency(load_plain(EXTSTATE.concurrency) or S.concurrency)
   local rows = math.tointeger(tonumber(load_plain(EXTSTATE.visible_rows)))
@@ -1249,7 +1259,7 @@ local function save_catalog_cache(catalog)
   end
 end
 
-local function load_catalog_from_cache()
+local function load_catalog_from_cache(backend)
   if not S.paths or not r.file_exists(S.paths.cache_file) then
     return false
   end
@@ -1263,6 +1273,7 @@ local function load_catalog_from_cache()
     push_warning_once(t("Failed to decode MVSEP catalog cache."))
     return false
   end
+  if decoded.catalog_backend ~= backend then return false end
   S.catalog = decoded
   S.catalog_loaded_from_cache = true
   return true
@@ -1326,6 +1337,17 @@ function Backend.set_development_enabled(enabled)
   local next_value = enabled == true and CFG.backend_development_url or ""
   if next_value == S.backend_base_url_override then return true end
   S.backend_base_url_override = next_value
+  -- Retire the old catalog and its callbacks, including delayed login
+  -- rebuilds. Going back to the same URL is still a new session.
+  S.catalog, S.catalog_loaded_from_cache, S.catalog_fetch_inflight = nil, false, false
+  S.catalog_request = nil
+  for i = #(S.network_records or {}), 1, -1 do
+    local rec = S.network_records[i]
+    if rec.network_key == "refresh_catalog" then
+      rec._retry_submit = nil
+      table.remove(S.network_records, i)
+    end
+  end
   S.personal_balance = {}
   S.access_token = ""
   S.refresh_token = ""
@@ -1500,22 +1522,35 @@ function Auth.queue_refresh(on_success, on_failure)
 end
 
 function Auth.apply_personal_balance(view, snapshot)
-  if S.personal_balance ~= view or (view.revision and snapshot.revision <= view.revision) then return end
+  if S.personal_balance ~= view or (view.revision and snapshot.revision < view.revision) then return end
+  -- Job headers carry the amount and revision only. A matching wallet read
+  -- must still be able to populate the access flag.
+  if type(snapshot.enabled) == "boolean" then view.enabled = snapshot.enabled end
+  if view.revision == snapshot.revision then return end
   local amount = snapshot.balance
   if type(amount) == "number" then amount = CreditNumbers.format_number(amount) end
   local value, decimal = CreditNumbers.parse_balance_input(amount)
   if value == nil then return end
-  view.amount, view.revision, view.loading = decimal, snapshot.revision, false
+  view.amount, view.revision, view.read_error = decimal, snapshot.revision, nil
 end
 
 function Auth.read_personal_balance()
   local view = S.personal_balance
+  -- A job response can update the amount, but never completes a wallet read.
+  local read_id = (view.read_id or 0) + 1
+  view.read_id, view.loading = read_id, true
   local job = Backend.client().submit_personal_balance(function(result)
-    if S.personal_balance ~= view then return end
+    if S.personal_balance ~= view or view.read_id ~= read_id then return end
     view.loading = false
-    if result.ok then Auth.apply_personal_balance(view, result) end
+    if result.ok then
+      Auth.apply_personal_balance(view, result)
+      view.read_error = nil
+    else
+      view.read_error = result.error or t("Balance unavailable")
+      view.enabled = nil
+    end
   end)
-  if not job then view.loading = false end
+  if not job and view.read_id == read_id then view.loading, view.enabled = false, nil end
 end
 
 function Auth.refresh_after_401(rec, resubmit_fn, on_failure)
@@ -1839,6 +1874,7 @@ local function is_terminal_state(rec)
 end
 
 local function is_running_state(state_name)
+  if state_name and state_name:match("^free_") and state_name ~= "free_wait" then return true end
   return state_name == "rendering" or state_name == "submitting" or state_name == "polling"
     or state_name == "downloading" or state_name == "canceling" or state_name == "deleting"
 end
@@ -1846,7 +1882,7 @@ end
 local function active_pipeline_count()
   local count = 0
   for _, rec in ipairs(S.records) do
-    if rec and (is_running_state(rec.state) or rec.state == "poll_wait") then
+    if rec and rec.processing_mode ~= "free" and (is_running_state(rec.state) or rec.state == "poll_wait") then
       count = count + 1
     end
   end
@@ -1868,12 +1904,222 @@ local function validate_current_model_fields()
   end
   for _, field in ipairs(model.fields or {}) do
     local value = tostring(S.model_field_values[field.form_key] or "")
-    if field.required == true and Util.trim(value) == "" then
+    local visible = S.processing_mode ~= "free" or MVSepModelOptions.free_visible(model, field, S.model_field_values)
+    if visible and field.required == true and Util.trim(value) == "" then
       local label = field.label or field.form_key or t("field")
       return false, string.format(t("Missing required model field: %s"), tostring(label))
     end
   end
   return true, nil
+end
+
+function Auth.current_user_id()
+  if S.access_token == "" then return nil end
+  return Auth.client().extract_user_id_from_access_token(S.access_token)
+end
+
+function Auth.same_owner(rec)
+  return rec.owner ~= nil and rec.owner == Auth.current_user_id() and rec.backend == Backend.active_base_url()
+end
+
+function Auth.check_action_owner(rec)
+  if Auth.same_owner(rec) then rec.owner_warning = nil; return true end
+  rec.owner_warning = t("Sign back in to the original backend and account, then retry.")
+  return false, rec.owner_warning
+end
+
+function Free.pending()
+  for _, rec in ipairs(S.records) do
+    if rec.processing_mode == "free" and (rec.free_pending or rec.cleanup_input or rec.state == "queued_download"
+        or rec.state == "downloading" or rec.state == "free_delete") then return rec end
+  end
+end
+
+function Free.keep_open(open)
+  if not open and Free.pending() then
+    Free.close_warning = true
+    return true
+  end
+  return open
+end
+
+function QueueView.red_notice(ctx_ref, text)
+  ImGui.PushStyleColor(ctx_ref, ImGui.Col_Text, 0xFF5555FF)
+  ImGui.TextWrapped(ctx_ref, text)
+  ImGui.PopStyleColor(ctx_ref)
+end
+
+function Free.render_close_warning(ctx_ref)
+  if not Free.close_warning then return end
+  if not Free.pending() then Free.close_warning = nil; return end
+  QueueView.red_notice(ctx_ref, t("Keep MVSep open until all Free jobs finish or are canceled and cleanup ends. A forced exit loses this session."))
+end
+
+function Free.mode_name(mode)
+  return mode == "free" and t("Free") or t("Paid")
+end
+
+function Free.paid_model(model)
+  return model and tonumber(model.orientation) and tonumber(model.orientation) > 1
+end
+
+function Free.selection_error(model, format_name, values)
+  local format = MVSepAPI.OUTPUT_FORMATS[format_name]
+  if not format or format.code > 3 then return t("Choose a Free format such as FLAC 16-bit, or select Paid.") end
+  if Free.paid_model(model) then return t("This model requires Paid. Choose another model or select Paid.") end
+  for _,field in ipairs(model.fields or {}) do
+    local value = values[field.form_key]
+    if value and MVSepModelOptions.paid_option(field, value) then
+      return t("This option requires Paid. Change the model settings or select Paid.")
+    end
+  end
+end
+
+function Free.selection()
+  local model = selected_model()
+  if S.processing_mode ~= "free" or not model or model.supported_v1 ~= true then return {} end
+  local values = MVSepModelOptions.free_values(model, S.model_field_values)
+  -- A known Paid-only choice can still display the global Free allowance.
+  if Free.selection_error(model, S.output_format_name, values) then return {} end
+  return {model_sep_type=model.sep_type, output_format_name=S.output_format_name, field_values=values}
+end
+
+function Free.matches(q, spec)
+  return q and q.view == S.personal_balance and q.spec.model_sep_type == spec.model_sep_type
+    and q.spec.output_format_name == spec.output_format_name
+    and same_field_values(q.spec.field_values or {}, spec.field_values or {})
+end
+
+function Free.invalidate()
+  Free.quota = nil
+end
+
+function Free.access_error()
+  local view = S.personal_balance
+  if S.access_token == "" then return t("Sign in under Settings") end
+  if view.loading then return t("Checking MVSep access...") end
+  if view.read_error then return t("Balance unavailable. Refresh to check access.") .. " " .. view.read_error end
+  if view.enabled == false then return t("MVSep access is disabled. Ask your manager to enable it.") end
+  if view.enabled == nil or not tonumber(view.amount) then return t("Balance unavailable. Refresh to check access.") end
+  if tonumber(view.amount) <= 0 then return t("Free requires a positive personal balance. Ask your manager to add credits.") end
+end
+
+function Free.check_quota(q)
+  if Free.quota ~= q or q.view ~= S.personal_balance then return false end
+  q.loading = true
+  q._retry_submit = function() return Free.check_quota(q) end
+  local job, err = mvsep_client.submit_free("quota", q.spec, function(result)
+    if Free.quota ~= q or not Free.matches(q, Free.selection()) then return end
+    q.loading, q._retry_submit = false, nil
+    q.refresh_at = r.time_precise() + math.max(60, tonumber(result.retry_after) or 0)
+    if result.ok then
+      q.data, q.error = result, nil
+    elseif result.http_code == 404 or result.http_code == 405 then
+      q.error = t("This backend does not support Free. Check the backend in Settings.")
+    else
+      q.error = string.format(t("Free check failed. Review the settings or refresh. %s"), result.error or "")
+    end
+  end, {keep_output=false, auth_rec=q, timeout_sec=60})
+  return job ~= nil, err
+end
+
+-- Debounce option edits. A quota observation belongs to just one account,
+-- backend and selection. It is advisory until the server admits the ticket.
+function Free.tick_quota(now)
+  if Free.access_error() then Free.invalidate(); return end
+  local spec, q = Free.selection(), Free.quota
+  if not Free.matches(q, spec) or (q.refresh_at and now >= q.refresh_at) then
+    q = {view=S.personal_balance, spec=spec, due=now+0.6}
+    Free.quota = q
+  end
+  if q.due and now >= q.due then
+    q.due = nil
+    Free.check_quota(q)
+  end
+end
+
+function Free.counter(label, row)
+  local text = string.format(t("%s available  %d / %d"), label, row.available, row.max)
+  if row.available == 0 then
+    local stamp = row.nextRecoveryAt and os.date("%Y-%m-%d %H:%M", row.nextRecoveryAt // 1000)
+    text = text .. "  " .. (stamp and string.format(t("Estimated recovery around %s (local time)"), stamp)
+      or t("Recovery time unknown"))
+  end
+  return text
+end
+
+function Free.option_label(key)
+  local field_id, value = key:match("^(%d+)/(.+)$")
+  for _, field in ipairs((selected_model() or {}).fields or {}) do
+    if tostring(field.id) == field_id and field.options and field.options[value] then
+      return tostring(field.options[value])
+    end
+  end
+  return string.format(t("Option %s"), key)
+end
+
+-- Quota is a server snapshot. Also allow for earlier confirmations that
+-- have yet to receive a ticket. An admitted job is already in server counts.
+function Free.awaiting_quota(owner, quota)
+  local backend, pending, options = Backend.active_base_url(), 0, {}
+  for _,rec in ipairs(S.records) do
+    if rec.owner == owner and rec.backend == backend
+        and (rec.state == "free_reserve" or (rec.state == "free_prepare" and not rec.cancel_requested)) then
+      pending = pending + 1
+      for _,key in ipairs(rec.option_keys or {}) do options[key] = (options[key] or 0) + 1 end
+    end
+  end
+  if pending >= quota.global.available then return true end
+  for _,key in ipairs(quota.optionKeys) do
+    if (options[key] or 0) >= quota.options[key].available then return true end
+  end
+  return false
+end
+
+function Free.block(spec)
+  if spec.duration >= 600 then return t("Free requires less than 10:00. Shorten the selection or choose Paid.") end
+  local access = Free.access_error()
+  if access then return access end
+  if not spec.owner then return t("Cannot verify the signed-in user. Sign in again.") end
+  local issue = Free.selection_error(selected_model(), spec.output_format_name, spec.field_values)
+  if issue then return issue end
+  local q = Free.quota
+  if not Free.matches(q, spec) or not q.data then
+    return Free.matches(q, spec) and q.error or t("Waiting for the Free check. Try again when the counts appear.")
+  end
+  if q.data.global.available == 0 then return t("No shared Free requests left. Wait for recovery or choose Paid.") end
+  for _,key in ipairs(q.data.optionKeys) do
+    if q.data.options[key].available == 0 then return t("No Free requests left for this option. Wait or change the selection.") end
+  end
+  if Free.awaiting_quota(spec.owner, q.data) then
+    return t("Earlier jobs may use the remaining Free quota. Wait for the next quota check.")
+  end
+end
+
+function Free.display_quota()
+  local q = Free.quota
+  local issue = Free.access_error()
+  if not issue and Free.matches(q, Free.selection()) and q.data then
+    ImGui.TextWrapped(ctx, Free.counter(t("Shared Free requests"), q.data.global))
+    for _,key in ipairs(q.data.optionKeys) do
+      ImGui.TextWrapped(ctx, Free.counter(Free.option_label(key), q.data.options[key]))
+    end
+  else
+    ImGui.TextWrapped(ctx, issue or (q and q.error) or t("Checking Free availability..."))
+  end
+end
+
+function Free.selector(suffix)
+  ImGui.Text(ctx, t("Processing mode"))
+  for _, mode in ipairs({"free", "paid"}) do
+    ImGui.SameLine(ctx)
+    if ImGui.RadioButton(ctx, Free.mode_name(mode) .. "##mode_" .. suffix .. mode, S.processing_mode == mode)
+        and mode ~= S.processing_mode then
+      S.processing_mode = mode
+      Submission.pending, Submission.error = nil, nil
+      Free.invalidate()
+    end
+  end
 end
 
 local function allocate_display_batch_id()
@@ -1890,6 +2136,9 @@ local function new_record_from_spec(spec, display_batch_id, display_batch_order)
     state = "queued_submit",
     mode = spec.mode,
     input_mode = spec.mode,
+    processing_mode = spec.processing_mode,
+    owner = spec.owner,
+    backend = spec.backend,
     label = spec.record_label,
     track = spec.track,
     project = spec.project,
@@ -2239,6 +2488,9 @@ local function record_progress_text(rec)
     if countdown_text and countdown_text ~= "" then parts[#parts + 1] = countdown_text end
     return table.concat(parts, " | ")
   end
+  if rec.processing_mode == "free" and state:match("^free_") then
+    return with_suffix(rec.last_message)
+  end
   if state == "queued_render" then return t("Waiting to render input.") end
   if state == "rendering" then return t("Rendering input...") end
   if state == "queued_submit" then return t("Waiting to submit job.") end
@@ -2271,6 +2523,13 @@ end
 
 local function record_state_label(state_name)
   local normalized = tostring(state_name or "")
+  if normalized == "stopped" then return t("Stopped locally") end
+  if normalized == "free_prepare" or normalized == "free_verify" then return t("Preparing") end
+  if normalized == "free_reserve" then return t("Reserving") end
+  if normalized == "free_wait" or normalized == "free_status" then return t("Waiting") end
+  if normalized == "free_upload" then return t("Uploading") end
+  if normalized == "free_cancel" then return t("canceling") end
+  if normalized == "free_delete" then return t("deleting") end
   if normalized == "queued" then return t("queued") end
   if normalized == "running" then return t("running") end
   if normalized == "ready" then return t("ready") end
@@ -2427,8 +2686,21 @@ local function safe_record_callback(stage, rec, callback_fn)
         2
       )
       if rec then
-        if stage == "create" and not rec.job_hash then rec.create_outcome_uncertain = true end
-        mark_record_failed(rec, err_text)
+        local action = stage:match("^free_(.+)$")
+        if action then
+          -- A local processing error cannot establish that a mutation failed.
+          -- Preserve any issued ticket and use the same recovery as a lost reply.
+          local lost = {error=err_text, outcome_uncertain=true}
+          if action == "delete" then
+            Free.delete_reply(rec, lost)
+          else
+            if action == "reserve" and rec.ticket_id then action = "status" end
+            Free.refused(rec, action, lost)
+          end
+        else
+          if stage == "create" and not rec.job_hash then rec.create_outcome_uncertain = true end
+          mark_record_failed(rec, err_text)
+        end
       else
         set_last_error(err_text)
         push_warning_once(err_text)
@@ -2447,6 +2719,15 @@ end
 local submit_cancel_for_record
 
 local function submit_create_for_record(rec, auth_retry)
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then
+    -- Only a row which never left the local queue may retry a Paid create.
+    -- A failed auth rebuild is handled by the original request callback.
+    if not auth_retry and rec.state == "queued_submit" then
+      mark_record_failed(rec, reason, nil, "paid_unsent")
+    end
+    return false, reason
+  end
   if auth_retry ~= true then
     rec._auth_refresh_used_once = false
   end
@@ -2556,7 +2837,58 @@ local function submit_create_for_record(rec, auth_retry)
   return job ~= nil, submit_err
 end
 
+local function queue_results(rec, payload)
+  local status = "done"
+  rec.next_poll_at = nil
+  rec.downloads = {}
+  local allocation_ctx = make_result_allocation_context((rec.paths or S.paths).results_dir)
+  debug_log(
+    "poll done rec=" .. tostring(rec.id) ..
+    " output_files=" .. tostring(payload_output_count(payload)) ..
+    " existing_result_files=" .. tostring(allocation_ctx.existing_count or ""),
+    0
+  )
+  for _, entry in ipairs(payload.output_files or {}) do
+    local local_path, track_title = download_target_for_record(rec, entry, allocation_ctx)
+    rec.downloads[#rec.downloads + 1] = {
+      label = entry.label,
+      url = entry.url,
+      local_path = local_path,
+      track_name = track_title,
+      downloaded = false,
+      imported = false
+    }
+  end
+  if #rec.downloads == 0 then
+    debug_log(
+      "poll action rec=" .. tostring(rec.id) ..
+      " action=failed_no_downloads" ..
+      " effective_status=" .. tostring(status),
+      2
+    )
+    TelemetryBridge.poll_status_transition(rec, payload, status, "failed")
+    mark_record_failed(rec, t("MVSEP returned no downloadable files."))
+    return
+  end
+  rec.download_index = 1
+  rec.state = "queued_download"
+  rec.failed_stage = nil
+  rec.last_message = t("Processing finished. Downloading files.")
+  debug_log(
+    "downloads queued rec=" .. tostring(rec.id) ..
+    " action=queued_download" ..
+    " count=" .. tostring(#rec.downloads),
+    0
+  )
+  TelemetryBridge.poll_status_transition(rec, payload, status, "done")
+end
+
 local function submit_poll_for_record(rec, auth_retry)
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then
+    if not auth_retry then mark_record_failed(rec, reason, nil, "poll") end
+    return false, reason
+  end
   if auth_retry ~= true then rec._auth_refresh_used_once = false end
   rec._retry_submit = function() return submit_poll_for_record(rec, true) end
   rec.state = "polling"
@@ -2687,51 +3019,7 @@ local function submit_poll_for_record(rec, auth_retry)
       return
     end
 
-    if status == "done" then
-      rec.next_poll_at = nil
-      rec.downloads = {}
-      local allocation_ctx = make_result_allocation_context((rec.paths or S.paths).results_dir)
-      debug_log(
-        "poll done rec=" .. tostring(rec.id) ..
-        " output_files=" .. tostring(payload_output_count(payload)) ..
-        " existing_result_files=" .. tostring(allocation_ctx.existing_count or ""),
-        0
-      )
-      for _, entry in ipairs(payload.output_files or {}) do
-        local local_path, track_title = download_target_for_record(rec, entry, allocation_ctx)
-        rec.downloads[#rec.downloads + 1] = {
-          label = entry.label,
-          url = entry.url,
-          local_path = local_path,
-          track_name = track_title,
-          downloaded = false,
-          imported = false
-        }
-      end
-      if #rec.downloads == 0 then
-        debug_log(
-          "poll action rec=" .. tostring(rec.id) ..
-          " action=failed_no_downloads" ..
-          " effective_status=" .. tostring(status),
-          2
-        )
-        TelemetryBridge.poll_status_transition(rec, payload, status, "failed")
-        mark_record_failed(rec, t("MVSEP returned no downloadable files."))
-        return
-      end
-      rec.download_index = 1
-      rec.state = "queued_download"
-      rec.failed_stage = nil
-      rec.last_message = t("Processing finished. Downloading files.")
-      debug_log(
-        "downloads queued rec=" .. tostring(rec.id) ..
-        " action=queued_download" ..
-        " count=" .. tostring(#rec.downloads),
-        0
-      )
-      TelemetryBridge.poll_status_transition(rec, payload, status, "done")
-      return
-    end
+    if status == "done" then return queue_results(rec, payload) end
 
     rec.next_poll_at = nil
     if MVSepAPI.is_terminal_status(status) then
@@ -2776,13 +3064,398 @@ local function submit_poll_for_record(rec, auth_retry)
   return job ~= nil, submit_err
 end
 
+-- A path can be reused while a ticket waits. Reopen and verify the bytes
+-- before either upload or removal. Never queue a delayed, path-only delete.
+-- false means another defer slice is needed, nil means unverified.
+function Free.verify_step(rec, path, budget)
+  if not rec.verifier then
+    if not path or not rec.audio_sha256 then return nil, "missing_reference" end
+    local size = Files.file_size(path)
+    if not size then return nil, "size_unavailable" end
+    if size ~= rec.audio_bytes then return nil, "size_changed" end
+    rec.verifier = Fingerprint.open(path)
+    if not rec.verifier then return nil, "open_failed" end
+  end
+  local digest = Fingerprint.step(rec.verifier, r.time_precise, budget)
+  if digest == false then return false end
+  rec.verifier = nil
+  if not digest then return nil, "read_failed" end
+  if digest ~= rec.audio_sha256 then return nil, "digest_changed" end
+  if not Fingerprint.matches_render(path, rec.audio_bytes, rec.render_checks) then return nil, "final_check_failed" end
+  return true
+end
+
+function Free.cleanup_step(rec)
+  local path = rec.cleanup_input
+  local match, reason = Free.verify_step(rec, path)
+  if match == false then return end
+  rec.cleanup_input, rec.render_checks = nil, nil
+  if match then
+    local removed, _, errno = os.remove(path)
+    if removed then return end
+    reason = "remove_failed errno=" .. tostring(tonumber(errno) or "unknown")
+  end
+  -- Keep file paths, digests and raw OS error text out of the diagnostic.
+  debug_log("Free export cleanup rec=" .. tostring(rec.id) .. " reason=" .. reason, 1)
+  if r.file_exists(path) then
+    rec.cleanup_warning = t("Could not safely remove the temporary export. Check this file before removing it.") .. " " .. path
+  end
+end
+
+function Free.retire_input(rec)
+  if not rec.input_path then return end
+  Fingerprint.close(rec.verifier)
+  rec.verifier = nil
+  rec.cleanup_input, rec.input_path = rec.input_path, nil
+end
+
+-- Reserve no Curl queue entry for a time-limited multipart POST. The
+-- default Curl scheduler launches immediately below this same limit.
+-- There is no defer between the capacity check and synchronous submit.
+function Free.upload_slot()
+  local running = 0
+  for _,job in pairs(S.curl_jobs) do
+    if job.phase == "running" or job.phase == "launched" then running = running + 1 end
+  end
+  return running < CFG.max_concurrent_jobs
+end
+
+function Free.turn_expired(rec)
+  if os.time() * 1000 < rec.upload_by then return false end
+  Fingerprint.close(rec.verifier)
+  rec.verifier = nil
+  Free.wait(rec, t("Checking status..."))
+  return true
+end
+
+function Free.verify_upload(rec)
+  if Free.turn_expired(rec) then return end
+  if not Free.upload_slot() then
+    Fingerprint.close(rec.verifier)
+    rec.verifier = nil
+    rec.last_message = t("Waiting for a transfer slot. Audio is still on this computer.")
+    return false
+  end
+  -- Give the time-limited turn a larger slice than background cleanup.
+  local match = Free.verify_step(rec, rec.input_path, 0.012)
+  if match == false then
+    rec.last_message = string.format(t("Your turn. Checking the local FLAC before upload  %.0f%%"), 100 * rec.verifier.offset / rec.audio_bytes)
+    return
+  end
+  if not match then
+    rec.stop_upload = true
+    rec.free_warning = t("Local export missing or changed. Cancel and prepare a new job.")
+    return Free.wait(rec, rec.free_warning)
+  end
+  if Free.turn_expired(rec) then return end
+  rec.last_message = string.format(t("Your turn. Starting upload before %s."), os.date("%H:%M:%S", rec.upload_by // 1000))
+  return Free.request(rec, "upload")
+end
+
+-- A Free receipt's "ready" means permission to upload. Only the download
+-- pipeline may set the row's "ready" state (safe to import).
+function Free.release(rec)
+  Fingerprint.close(rec.fingerprint)
+  rec.fingerprint, rec.free_pending, rec.cancel_requested, rec.next_poll_at = nil, false, false, nil
+  Free.retire_input(rec)
+  Free.invalidate()
+end
+
+function Free.fail(rec, message)
+  Free.release(rec)
+  mark_record_failed(rec, message)
+end
+
+function Free.wait(rec, message, delay)
+  rec.state, rec.failed_stage, rec.last_message = "free_wait", nil, message
+  rec.next_poll_at = r.time_precise() + (delay or 5)
+end
+
+function Free.cancelled(rec)
+  Free.release(rec)
+  rec.state, rec.server_status, rec.failed_stage = "canceled", "canceled", nil
+  rec.last_message = t("Free job canceled.")
+  rec.free_warning, rec.error_text = nil, ""
+end
+
+-- An inaccessible reservation can outlive a login or wallet grant. Only
+-- offer local abandonment before any audio POST, and never imply a refund.
+function Free.can_stop(rec)
+  return rec.free_pending and rec.state == "failed" and not rec.upload_started and not rec.free_operation
+    and (rec.failed_stage == "free_reserve" or (rec.failed_stage == "free_status"
+      and (rec.ticket_state == "queued" or rec.ticket_state == "ready")))
+end
+
+function Free.render_stop(rec)
+  if not Free.can_stop(rec) then return end
+  local id = tostring(rec.id)
+  if not rec.confirm_stop then
+    if UI_button_clicked("stop_local_" .. id, t("Stop locally")) then rec.confirm_stop = true end
+    return
+  end
+  ImGui.TextWrapped(ctx, t("Discard the local export and end recovery? Any reservation may hold Free quota until expiry."))
+  if UI_button_clicked("keep_waiting_" .. id, t("Keep waiting")) then rec.confirm_stop = nil end
+  if UI_button_clicked("confirm_stop_" .. id, t("Confirm stop")) then
+    Free.release(rec)
+    rec.state, rec.failed_stage, rec.confirmation_key, rec.confirm_stop = "stopped", nil, nil, nil
+    rec.last_message = t("Stopped locally. Server cancellation is unconfirmed. Check Free quota later.")
+    rec.free_warning, rec.error_text, rec.owner_warning = nil, "", nil
+  end
+end
+
+function Free.can_cancel(rec)
+  if rec.cancel_requested or not rec.free_pending or rec.cancel_non_retriable or not Auth.same_owner(rec) then return false end
+  if rec.state == "free_prepare" or rec.state == "free_reserve" then return true end
+  if rec.ticket_state == "active" then return rec.server_status == "waiting" end
+  return rec.ticket_state == "queued" or rec.ticket_state == "ready" or rec.ticket_state == "uploading"
+end
+
+function Free.cancel(rec)
+  if rec.state == "free_prepare" then
+    -- Finish the local fingerprint so cleanup can verify the export.
+    rec.cancel_requested = true
+    rec.last_message = t("Checking the temporary export before cleanup...")
+  elseif not rec.ticket_id then
+    rec.cancel_requested = true
+    rec.last_message = t("Cancellation requested. Waiting for the Free ticket.")
+  else
+    Fingerprint.close(rec.verifier)
+    rec.verifier = nil
+    rec.cancel_requested = true
+    Free.request(rec, "cancel")
+  end
+  return true
+end
+
+function Free.delete_reply(rec, result)
+  rec.state, rec.last_message = "ready", nil
+  if result.ok and result.state == "deleted" and not result.refused then
+    rec.remote_removed, rec.error_text = true, ""
+    rec.last_message = t("Remote files deleted.")
+    return
+  end
+  local reason = result.error or result.reason or (result.provider and result.provider.message) or ""
+  if result.outcome_uncertain or (result.ok and not result.refused) then
+    rec.remote_delete_uncertain = true
+    rec.error_text = t("Remote deletion outcome is uncertain. This tool will not retry it.") .. " " .. reason
+  else
+    rec.error_text = t("Remote deletion failed. Check the job before trying again.") .. " " .. reason
+  end
+end
+
+function Free.refused(rec, action, result)
+  local reason = tostring(result.error or t("Unknown error."))
+  if action == "reserve" then
+    if result.code == "MVSEP_FREE_QUOTA_EXHAUSTED" and result.quota then
+      local counts = {Free.counter(t("Shared Free requests"), result.quota.global)}
+      for _,key in ipairs(rec.option_keys or {}) do
+        local row = result.quota.options[key]
+        if row then counts[#counts+1] = Free.counter(key, row) end
+      end
+      return Free.fail(rec, t("Free quota changed. Wait or change the selection.") .. " " .. table.concat(counts, " | "))
+    end
+    -- An access guard can refuse recovery before looking up the original key.
+    if result.outcome_uncertain or (rec.reservation_lost and (not result.http_code
+        or result.mutation_outcome == "not_started" or result.http_code == 401
+        or result.http_code == 403 or result.http_code == 429)) then
+      rec.reservation_lost = true
+      return mark_record_failed(rec, t("Ticket not confirmed. Retry recovers this same request. Do not send a new one.") .. " " .. reason, nil, "free_reserve")
+    end
+    return Free.fail(rec, t("Free reservation failed. Review the selection and confirm again.") .. " " .. reason)
+  end
+  if action == "cancel" then
+    rec.cancel_requested = false
+    rec.cancel_non_retriable = result.outcome_uncertain == true or rec.ticket_state == "active"
+    rec.free_warning = t("Cancellation not confirmed. Check this ticket before taking further action.") .. " " .. reason
+    rec.stop_upload = true
+    return Free.wait(rec, rec.free_warning, 0)
+  end
+  if action == "upload" then
+    -- Never repeat a multipart POST based on a network failure. Even a 409
+    -- may mean the server is already dispatching or the ticket was requeued.
+    rec.upload_error = reason
+    return Free.wait(rec, t("Upload not confirmed. Checking the same ticket.") .. " " .. reason, 1)
+  end
+  return mark_record_failed(rec, t("Free status unavailable. Retry checks the same ticket.") .. " " .. reason, nil, "free_status")
+end
+
+function Free.receipt(rec, action, result)
+  update_record_http(rec, result)
+  if action == "delete" then return Free.delete_reply(rec, result) end
+  if not result.ok then return Free.refused(rec, action, result) end
+  local state, provider = result.state, result.provider
+  rec.ticket_id, rec.ticket_state, rec.expires_at = result.id, state, result.expiresAt
+  rec.error_text, rec.failed_stage = "", nil
+  if action == "reserve" or action == "upload" then Free.invalidate() end
+  if state == "cancelled" then return Free.cancelled(rec) end
+  if action == "cancel" then
+    local why = result.reason or (provider and provider.message)
+    return Free.refused(rec, action, {error=why or t("Remote cancellation failed."), outcome_uncertain=not result.refused})
+  end
+  if state == "expired" or state == "rejected" or state == "deleted" then
+    return Free.fail(rec, t("Free ticket ended. Review the settings before confirming a new job.") .. " " .. (result.reason or state))
+  end
+  if state == "uncertain" then
+    rec.create_outcome_uncertain = true
+    return Free.fail(rec, string.format(t("MVSep may have accepted the audio. Do not resend. Ask a manager to check ticket %s."), result.id))
+  end
+  if action == "status" and rec.stop_upload and (state == "queued" or state == "ready") then
+    -- A fresh read confirms the server still holds only a reservation.
+    -- Allow an explicit cancel without reviving upload or replaying a provider action.
+    rec.cancel_non_retriable = false
+  end
+  if rec.cancel_requested and (state == "queued" or state == "ready" or state == "uploading") then
+    return Free.request(rec, "cancel")
+  end
+  if state == "queued" then
+    local message = string.format(t("Free queue position %s. Audio stays here. Keep this window open."), result.position or "?")
+    return Free.wait(rec, message .. " " .. string.format(t("Deadline %s"), os.date("%H:%M:%S", result.expiresAt // 1000)))
+  elseif state == "ready" then
+    -- A replacement upload always needs a fresh status read, even if the
+    -- previous multipart POST returned a valid ready receipt.
+    if action == "upload" then
+      rec.upload_error = result.reason or ""
+      return Free.wait(rec, t("Upload not confirmed. Checking the same ticket."), 1)
+    end
+    if rec.stop_upload then
+      return Free.wait(rec, t("Upload stopped. Cancel this ticket or wait for expiry."))
+    end
+    if rec.upload_error then
+      return mark_record_failed(rec, t("Upload interrupted. Retry checks your turn before uploading again.") .. " " .. rec.upload_error, nil, "free_status")
+    end
+    rec.state, rec.upload_by = "free_verify", result.uploadBy
+    rec.last_message = t("Your turn. Checking the local FLAC before upload...")
+    return
+  elseif state == "uploading" then
+    return Free.wait(rec, t("Receiving or checking the audio..."))
+  end
+  -- No state after the dispatch checkpoint may request another local file.
+  Free.retire_input(rec)
+  if state == "dispatching" then return Free.wait(rec, t("Sending to MVSep...")) end
+  if state == "failed" then
+    Free.release(rec)
+    return mark_record_failed(rec, t("Free processing failed. Check the ticket with Retry.") .. " " ..
+      (result.reason or (provider and provider.message) or ""), nil, "free_status")
+  end
+  if provider then update_queue_progress_from_payload(rec, provider) end
+  if state == "active" then
+    local message = (provider and provider.status == "waiting") and t("Queued on MVSEP.") or t("Processing on MVSEP.")
+    if not provider then message = t("Submitted. Waiting for first poll.") end
+    return Free.wait(rec, message)
+  end
+  if state == "done" then
+    Free.release(rec)
+    if not provider or provider.status ~= "done" or not provider.success or #provider.output_files == 0 then
+      return mark_record_failed(rec, t("Results unavailable. Retry checks this ticket without creating a job."), nil, "free_status")
+    end
+    return queue_results(rec, provider)
+  end
+end
+
+-- Superseding a poll/upload with Cancel must also invalidate its async auth
+-- rebuild. A late response cannot trigger another upload or revive a row.
+function Free.request(rec, action)
+  if not Auth.same_owner(rec) then
+    local reason = t("Sign back in to the original backend and account, then retry.")
+    if action == "delete" then rec.error_text = reason; return false, reason end
+    return mark_record_failed(rec, reason, nil, rec.ticket_id and "free_status" or "free_reserve")
+  end
+  local operation = { id=rec.id }
+  rec.confirm_stop = nil
+  rec.free_operation, rec.state, rec.next_poll_at = operation, "free_" .. action, nil
+  if action == "reserve" then rec.last_message = t("Reserving a Free queue position...") end
+  if action == "cancel" then rec.last_message = t("Requesting remote cancellation...") end
+  if action == "delete" then rec.last_message = t("Deleting remote files through Studio Neurocast...") end
+  if action == "status" and not rec.last_message then rec.last_message = t("Checking status...") end
+  local stage = rec.state
+  local function submit()
+    if rec.free_operation ~= operation then return true end
+    if not Auth.same_owner(rec) then return false, t("Sign back in to the original backend and account, then retry.") end
+    local job, err = mvsep_client.submit_free(action, rec, function(result)
+      if rec.free_operation ~= operation then return end
+      rec.free_operation, operation._retry_submit = nil, nil
+      safe_record_callback(stage, rec, function(payload)
+        Free.receipt(rec, action, payload)
+      end)(result)
+    end, {keep_output=false, auth_rec=operation, timeout_sec=action == "upload" and 5000 or 60})
+    if job and rec.free_operation == operation then
+      if action == "upload" and (job.phase == "launched" or job.phase == "running") then
+        rec.upload_started = true
+      end
+      set_record_network_job(rec, job, stage)
+    end
+    return job ~= nil, err
+  end
+  operation._retry_submit = function()
+    if rec.free_operation ~= operation then return true end
+    -- A refresh can outlive a turn. Require a new ready observation.
+    if action == "upload" then
+      rec.free_operation = nil
+      Free.wait(rec, t("Checking status..."), 0)
+      return true
+    end
+    return submit()
+  end
+  return submit()
+end
+
+function Free.bind_export(rec)
+  local handle, reason = Fingerprint.open(rec.input_path, true)
+  if not handle then
+    if reason == "size" then return Free.fail(rec, t("Free audio must be nonempty and at most 100 MB. Shorten the selection.")) end
+    return Free.fail(rec, t("Cannot read the local export. Check the folder and render again.") .. " " .. tostring(reason))
+  end
+  rec.fingerprint = handle
+  local valid, why = Fingerprint.check_duration(handle)
+  if not valid then
+    return Free.fail(rec, why == "duration" and t("Free requires less than 10:00. Shorten the selection or choose Paid.")
+      or t("Cannot verify FLAC duration. Check the render and try again."))
+  end
+  rec.audio_bytes, rec.render_checks = handle.size, handle.checks
+end
+
+function Free.prepare(rec)
+  if not rec.fingerprint then return Free.fail(rec, t("Cannot verify FLAC duration. Check the render and try again.")) end
+  local digest, err = Fingerprint.step(rec.fingerprint, r.time_precise)
+  if digest == nil then
+    if err == "changed" then return Free.fail(rec, t("Local export missing or changed. Render and confirm a new job.")) end
+    return Free.fail(rec, t("Cannot read the local export. Check the folder and render again.") .. " " .. tostring(err))
+  elseif not digest then
+    rec.last_message = rec.cancel_requested and t("Checking the temporary export before cleanup...")
+      or string.format(t("Checking the local FLAC before joining the queue  %.0f%%"), 100 * rec.fingerprint.offset / rec.audio_bytes)
+    return
+  end
+  rec.fingerprint, rec.audio_sha256 = nil, digest
+  if rec.cancel_requested then return Free.cancelled(rec) end
+  rec.confirmation_key = r.genGuid(""):gsub("[{}]", "")
+  Free.request(rec, "reserve")
+end
+
+local function next_result_file(item, allocation_ctx)
+  local original = item.original_file_name or item.local_path:match("([^/\\]+)$")
+  local path, name = allocate_unique_result_path(allocation_ctx, original, 1)
+  local title = name:gsub("%.[^%.]+$", ""):gsub("__", " - "):gsub("_+", " ")
+  return path, title, original
+end
+
 local function submit_download_for_record(rec, auth_retry)
+  if not Auth.same_owner(rec) then
+    return mark_record_failed(rec, t("Sign back in to the original backend and account, then retry."), nil, "download")
+  end
   local item = rec.downloads[rec.download_index]
   if not item then
     rec.state = "ready"
     rec.failed_stage = nil
     rec.last_message = t("Ready.")
     return true
+  end
+  -- A reserved filename proves neither that curl started nor that an
+  -- existing file is our partial download. Recheck even after auth refresh.
+  if rec.processing_mode == "free" and r.file_exists(item.local_path) then
+    local previous = item.local_path
+    local allocation = make_result_allocation_context(rec.paths.results_dir)
+    item.local_path, item.track_name, item.original_file_name = next_result_file(item, allocation)
+    rec.download_warning = t("Saving to a different filename. Check the existing file before removing it.") .. " " .. previous
   end
   if auth_retry ~= true then rec._auth_refresh_used_once = false end
   rec._retry_submit = function() return submit_download_for_record(rec, true) end
@@ -2871,6 +3544,12 @@ end
 local function can_retry_record(rec)
   if type(rec) ~= "table" or rec.state ~= "failed" then return false end
   local stage = tostring(rec.failed_stage or "")
+  if stage == "paid_unsent" then
+    return rec.processing_mode == "paid" and rec.created_by_this_tool and not rec.job_hash
+      and not rec.create_outcome_uncertain and rec.input_path ~= nil
+  end
+  if stage == "free_status" then return rec.ticket_id ~= nil end
+  if stage == "free_reserve" then return rec.confirmation_key ~= nil and rec.ticket_id == nil end
   if stage == "poll" then
     return Util.trim(rec.job_hash or "") ~= ""
   end
@@ -2889,7 +3568,17 @@ local function retry_record(rec)
     return false, t("Retry is not available for this row.")
   end
 
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then return false, reason end
   local stage = tostring(rec.failed_stage or "")
+  if stage == "paid_unsent" then
+    rec.state, rec.failed_stage, rec.error_text = "queued_submit", nil, ""
+    return true
+  end
+  if stage == "free_reserve" or stage == "free_status" then
+    rec.upload_error = nil
+    return Free.request(rec, stage == "free_reserve" and "reserve" or "status")
+  end
   local retry_started_at = TelemetryBridge.now()
   TelemetryBridge.operation_started("mvsep_manual_retry", TelemetryBridge.record_payload(rec, {
     retry_stage = stage
@@ -2915,7 +3604,7 @@ local function retry_record(rec)
   if stage == "download" then
     local item = rec.downloads[tonumber(rec.download_index) or 1]
     local local_path = Util.trim(item and item.local_path or "")
-    if local_path ~= "" and r.file_exists(local_path) then
+    if rec.processing_mode ~= "free" and local_path ~= "" and r.file_exists(local_path) then
       local ok_remove, remove_err = Files.remove_best_effort(local_path)
       if not ok_remove then
         local err_text = string.format(t("Failed to remove partial download before retry: %s"), tostring(remove_err or "unknown error"))
@@ -2939,7 +3628,7 @@ local function retry_record(rec)
     S.last_api_error = ""
     TelemetryBridge.operation_completed("mvsep_manual_retry", TelemetryBridge.record_payload(rec, {
       retry_stage = stage,
-      partial_path_removed = local_path
+      partial_path_removed = rec.processing_mode ~= "free" and local_path or nil
     }), retry_started_at)
     return true, rec.last_message
   end
@@ -2968,7 +3657,7 @@ end
 local function can_redownload_record(rec)
   if type(rec) ~= "table" or rec.created_by_this_tool ~= true
       or (rec.state ~= "ready" and not (rec.state == "failed" and rec.failed_stage == "import"))
-      or rec.server_status ~= "done" or Util.trim(rec.job_hash or "") == ""
+      or rec.server_status ~= "done" or Util.trim(rec.ticket_id or rec.job_hash or "") == ""
       or rec.remote_removed == true or rec.remote_delete_uncertain == true
       or rec._delete_operation_id ~= nil or rec.network_job_id ~= nil then
     return false
@@ -2985,6 +3674,8 @@ local function redownload_record(rec)
   if not can_redownload_record(rec) then
     return false, t("Re-download is available only for completed jobs whose remote files have not been deleted.")
   end
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then return false, reason end
   local results_dir = rec.paths and rec.paths.results_dir or Files.read_project_path() or ""
   if results_dir == "" then
     return false, t("The project recording path is unavailable.")
@@ -2997,14 +3688,13 @@ local function redownload_record(rec)
   local allocation_ctx = make_result_allocation_context(results_dir)
   local downloads = {}
   for _, item in ipairs(rec.downloads) do
-    local original_name = item.original_file_name or item.local_path:match("([^/\\]+)$")
-    local local_path, chosen_name = allocate_unique_result_path(allocation_ctx, original_name, 1)
+    local local_path, track_name, original_name = next_result_file(item, allocation_ctx)
     downloads[#downloads + 1] = {
       label = item.label,
       url = item.url,
       original_file_name = original_name,
       local_path = local_path,
-      track_name = chosen_name:gsub("%.[^%.]+$", ""):gsub("__", " - "):gsub("_+", " "),
+      track_name = track_name,
       downloaded = false,
       validated_audio = false,
       imported = false
@@ -3039,6 +3729,7 @@ local function can_request_cancel(rec)
       or rec._cancel_operation_id ~= nil then
     return false
   end
+  if rec.processing_mode == "free" then return Free.can_cancel(rec) end
   local job_hash = Util.trim(rec.job_hash or "")
   if rec.state == "submitting" and job_hash == "" then
     return true
@@ -3059,6 +3750,9 @@ local function submit_delete_for_record(rec, auth_retry)
   if rec.remote_delete_uncertain == true then
     return false, t("Remote deletion outcome is uncertain; this tool will not submit it again.")
   end
+  if rec.processing_mode == "free" then return Free.request(rec, "delete") end
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then return false, reason end
   if Util.trim(rec.job_hash or "") == "" then return false, t("Remote deletion requires the tracked job hash.") end
   if auth_retry ~= true then
     rec._auth_refresh_used_once = false
@@ -3130,6 +3824,8 @@ function submit_cancel_for_record(rec, auth_retry)
   if type(rec) ~= "table" or rec.created_by_this_tool ~= true then
     return false, t("Remote cancellation is available only for jobs created by this running tool.")
   end
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then return false, reason end
   if auth_retry == true then
     if rec.state ~= "canceling" or rec._cancel_operation_id == nil then
       return false, t("Remote cancellation cannot be resumed after authentication refresh.")
@@ -3228,6 +3924,9 @@ local function request_cancel_for_record(rec)
     return false, t("Remote cancellation is available only before processing starts.")
   end
 
+  if rec.processing_mode == "free" then return Free.cancel(rec) end
+  local owned, reason = Auth.check_action_owner(rec)
+  if not owned then return false, reason end
   rec.cancel_requested = true
   if Util.trim(rec.job_hash or "") == "" then
     rec.last_message = t("Cancellation requested. Waiting for job hash...")
@@ -3244,15 +3943,46 @@ local function request_cancel_for_record(rec)
   return submit_cancel_for_record(rec)
 end
 
+-- S.records is in confirmation order. A shorter render must not reserve
+-- ahead of an earlier one. Once a reservation returns, its provider wait
+-- does not occupy this slot. Limit file work even if many callbacks finish
+-- in the same frame. An expiring upload turn gets the whole hash budget.
+function Free.tick_files()
+  local verifying, first, cleanup, canceled
+  for _,rec in ipairs(S.records) do
+    if rec.state == "free_verify" and (not verifying or rec.upload_by < verifying.upload_by) then
+      verifying = rec
+    elseif rec.state == "free_prepare" and rec.cancel_requested then
+      canceled = canceled or rec
+    elseif rec.state == "free_prepare" or rec.state == "free_reserve" then
+      if not first then
+        first = rec
+      elseif rec.state == "free_prepare" then
+        rec.last_message = t("Waiting for an earlier reservation. Audio stays on this computer.")
+      end
+    end
+    if rec.cleanup_input then cleanup = cleanup or rec end
+  end
+  if verifying and Free.verify_upload(verifying) ~= false then return end
+  if first and first.state == "free_prepare" then
+    Free.prepare(first)
+  elseif canceled then
+    Free.prepare(canceled)
+  end
+  if cleanup then Free.cleanup_step(cleanup) end
+end
+
 local function tick_records(now_t)
   local now_value = tonumber(now_t) or r.time_precise()
-
+  Free.tick_files()
   for _, rec in ipairs(S.records) do
-    if rec.state == "queued_submit" and can_start_more_records() then
+    if rec.state == "free_wait" and rec.next_poll_at <= now_value then
+      Free.request(rec, "status")
+    elseif rec.state == "queued_submit" and rec.processing_mode ~= "free" and can_start_more_records() then
       submit_create_for_record(rec)
     elseif rec.state == "poll_wait" and rec.next_poll_at and rec.next_poll_at <= now_value then
       submit_poll_for_record(rec)
-    elseif rec.state == "queued_download" and can_start_more_records() then
+    elseif rec.state == "queued_download" and (rec.processing_mode == "free" or can_start_more_records()) then
       submit_download_for_record(rec)
     end
   end
@@ -3277,10 +4007,17 @@ refresh_catalog = function(auth_retry, existing_rec)
     })
     rec._auth_refresh_used_once = false
   end
-  rec._retry_submit = function() return refresh_catalog(true, rec) end
+  local request = { backend = Backend.active_base_url() }
+  S.catalog_request = request
+  rec._retry_submit = function()
+    if S.catalog_request ~= request then return true end
+    return refresh_catalog(true, rec)
+  end
   S.catalog_fetch_inflight = true
   S.status_text = t("Refreshing MVSEP catalog...")
   local job, submit_err = mvsep_client.submit_get_algorithms(MVSepAPI.DEFAULT_SCOPES, function(payload)
+    if S.catalog_request ~= request then return end
+    S.catalog_request = nil
     S.catalog_fetch_inflight = false
     rec._retry_submit = nil
     if not payload or payload.ok ~= true then
@@ -3298,6 +4035,7 @@ refresh_catalog = function(auth_retry, existing_rec)
     remember_active_model_field_values(true)
     rec.last_http_code = payload.http_code
     S.catalog = payload.catalog
+    S.catalog.catalog_backend = request.backend
     S.catalog_loaded_from_cache = false
     save_catalog_cache(payload.catalog)
     reconcile_selected_model()
@@ -3315,6 +4053,7 @@ refresh_catalog = function(auth_retry, existing_rec)
     auth_rec = rec
   })
   if submit_err then
+    S.catalog_request = nil
     S.catalog_fetch_inflight = false
     finish_network_record_failed(rec, submit_err, nil, t("failed"))
     set_last_error(submit_err)
@@ -3393,10 +4132,26 @@ function Submission.review()
   if not ok_dirs then
     return nil, string.format(t("Check the writable directories in Settings, then send again. %s"), dirs_err)
   end
+  if not startup_runtime_dirs_ok then
+    CFG.tmp_dir, startup_runtime_dirs_ok = spec.paths.tmp_dir, true
+  end
   local model = selected_model()
   spec.model_sep_type, spec.model_name = model.sep_type, model.name
   spec.output_format_name = S.output_format_name
-  spec.field_values = MVSepModelOptions.copy_values(S.model_field_values)
+  spec.processing_mode = S.processing_mode
+  spec.owner, spec.backend = Auth.current_user_id(), Backend.active_base_url()
+  if not spec.owner then return nil, t("Cannot verify the signed-in user. Sign in again.") end
+  if spec.processing_mode == "free" then
+    spec.field_values = MVSepModelOptions.free_values(model, S.model_field_values)
+    local blocked = Free.block(spec)
+    if blocked then return nil, blocked end
+  else
+    spec.field_values = MVSepModelOptions.copy_values(S.model_field_values)
+    -- Keep an unavailable estimate in the comparison if pricing disappears
+    -- between opening the dialog and clicking the confirmation button.
+    spec.estimated_credits = MVSepModelOptions.estimated_paid_credits(model, spec.field_values, spec.duration) or false
+    spec.cached_pricing = S.catalog_loaded_from_cache == true
+  end
   return MVSepReaper.inspect_submission(spec)
 end
 
@@ -3461,6 +4216,13 @@ local function enqueue_time_selection(spec)
   }, render_started_at)
 
   local rec = new_record_from_spec(spec, allocate_display_batch_id(), 1)
+  if rec.processing_mode == "free" then
+    rec.state, rec.free_pending = "free_prepare", true
+    rec.option_keys = Free.quota.data.optionKeys
+    rec.selection_label = spec.start_label .. " – " .. spec.end_label
+    rec.last_message = t("Preparing")
+    Free.bind_export(rec)
+  end
   add_record(rec)
   TelemetryBridge.operation_completed("mvsep_queue_time_selection", TelemetryBridge.record_payload(rec), queue_started_at)
 end
@@ -3494,34 +4256,33 @@ local function filtered_algorithms()
   return rows
 end
 
+local function queue_utility_row_is_visible(rec)
+  if type(rec) ~= "table" then return false end
+  return not rec.hidden_from_table and tostring(rec.state or "") ~= "ready"
+end
+
 local function status_summary()
-  local counts = {
-    queued = 0,
-    running = 0,
-    ready = 0,
-    failed = 0
-  }
-  for _, rec in ipairs(S.records) do
-    if rec.state == "ready" then
+  local counts = {queued = 0, running = 0, ready = 0, failed = 0}
+  local function count(rec)
+    local state = rec.state
+    if state == "ready" then
       counts.ready = counts.ready + 1
-    elseif rec.state == "failed" then
+    elseif state == "failed" then
       counts.failed = counts.failed + 1
-    elseif is_running_state(rec.state) or rec.state == "poll_wait" then
+    elseif (state == "free_wait" or state == "free_status") and rec.ticket_state == "queued" then
+      -- A short status request does not move a ticket out of the queue.
+      counts.queued = counts.queued + 1
+    elseif state == "running" or state == "free_wait" or state == "poll_wait" or is_running_state(state) then
       counts.running = counts.running + 1
-    else
+    elseif state ~= "stopped" and state ~= "canceled" then
       counts.queued = counts.queued + 1
     end
   end
-  for _, rec in ipairs(S.network_records or {}) do
-    if rec.state == "ready" then
-      counts.ready = counts.ready + 1
-    elseif rec.state == "failed" then
-      counts.failed = counts.failed + 1
-    elseif rec.state == "running" then
-      counts.running = counts.running + 1
-    else
-      counts.queued = counts.queued + 1
-    end
+  for _,rec in ipairs(S.records) do
+    if not rec.hidden_from_table then count(rec) end
+  end
+  for _,rec in ipairs(S.network_records or {}) do
+    if queue_utility_row_is_visible(rec) then count(rec) end
   end
   return {
     counts = counts,
@@ -3540,6 +4301,7 @@ local function render_status_panel(ctx_to_show, id_suffix)
   local suffix = tostring(id_suffix or "")
   ImGui.PushFont(ctx_ref, FONT, font_size)
 
+  if ctx_ref == ctx_status then Free.render_close_warning(ctx_ref) end
   local summary = status_summary()
   local counts = summary.counts
   local has_failed = counts.failed > 0 or Util.is_non_empty(S.last_api_error)
@@ -3598,8 +4360,17 @@ local function render_run_controls_section()
     amount = t("Sign in under Settings")
   elseif balance.loading then
     amount = t("Loading...")
+  elseif balance.read_error then
+    amount = t("Balance unavailable")
   end
   ImGui.Text(ctx, string.format(t("Your MVSep balance: %s"), amount))
+
+  Free.selector("main")
+  Free.display_quota()
+  if S.access_token ~= "" and not balance.loading and UI_button_clicked("free_refresh", t("Refresh balance and Free quota")) then
+    Free.invalidate()
+    Auth.read_personal_balance()
+  end
 
   ImGui.Text(ctx, t("Output format") .. ":")
   ImGui.SameLine(ctx)
@@ -3608,6 +4379,7 @@ local function render_run_controls_section()
   if ImGui.BeginCombo(ctx, "##mvsep_output_format", format_label, ImGui.ComboFlags_HeightRegular) then
     for format_name, row in pairs(MVSepAPI.OUTPUT_FORMATS) do
       local label = string.format("%s (%s)", format_name, tostring(row.label or ""))
+      if S.processing_mode == "free" and row.code > 3 then label = label .. " · " .. t("Paid only") end
       local is_selected = (S.output_format_name == format_name)
       if ImGui.Selectable(ctx, label, is_selected) then
         S.output_format_name = format_name
@@ -3619,7 +4391,7 @@ local function render_run_controls_section()
   end
 
   ImGui.SameLine(ctx)
-  ImGui.Text(ctx, t("Concurrency") .. ":")
+  ImGui.Text(ctx, (S.processing_mode == "free" and t("Paid concurrency") or t("Concurrency")) .. ":")
   ImGui.SameLine(ctx)
   ImGui.SetNextItemWidth(ctx, 70)
   local changed_concurrency, new_concurrency = ImGui.InputInt(
@@ -3732,6 +4504,7 @@ local function render_settings_section()
     return
   end
 
+  Free.selector("settings")
   ImGui.SeparatorText(ctx, t("Studio Neurocast account"))
   local backend_class, backend_host = MVSepViaNeurocast.classify_base_url(Backend.active_base_url())
   local backend_class_text = backend_class
@@ -3882,7 +4655,8 @@ local function render_catalog_section()
       local sep_type = tostring(algorithm.sep_type or "")
       local is_selected = (S.selected_model_sep_type == sep_type)
       local star_label = S.favorites[sep_type] and "[*]" or "[ ]"
-      if ImGui.Selectable(ctx, star_label .. " " .. tostring(algorithm.name or ""), is_selected) then
+      local badge = S.processing_mode == "free" and Free.paid_model(algorithm) and (" · " .. t("Paid only")) or ""
+      if ImGui.Selectable(ctx, star_label .. " " .. tostring(algorithm.name or "") .. badge, is_selected) then
         remember_active_model_field_values()
         set_selected_model(sep_type)
         reconcile_selected_model()
@@ -3914,6 +4688,9 @@ local function render_catalog_section()
         ImGui.TextWrapped(ctx, tostring(model.unsupported_reason or t("Unsupported.")))
       end
       for _, field in ipairs(model.fields or {}) do
+        if S.processing_mode == "free" and not MVSepModelOptions.free_visible(model, field, S.model_field_values) then
+          goto next_option
+        end
         ImGui.Separator(ctx)
         ImGui.Text(ctx, tostring(field.label or field.form_key))
         if field.input_type == "select" then
@@ -3928,6 +4705,9 @@ local function render_catalog_section()
           end
           if ImGui.BeginCombo(ctx, "##" .. tostring(field.form_key), preview, ImGui.ComboFlags_HeightRegular) then
             for _, option in ipairs(options) do
+              if S.processing_mode == "free" and MVSepModelOptions.paid_option(field, option.key) then
+                option.label = option.label .. " · " .. t("Paid only")
+              end
               local is_selected = (current_value == option.key)
               if ImGui.Selectable(ctx, tostring(option.label), is_selected) then
                 S.model_field_values[field.form_key] = option.key
@@ -3950,6 +4730,7 @@ local function render_catalog_section()
             remember_active_model_field_values()
           end
         end
+        ::next_option::
       end
     end
     ImGui.EndChild(ctx)
@@ -3958,14 +4739,9 @@ end
 
 local queue_table_last_debug_signature = nil
 
-local function queue_utility_row_is_visible(rec)
-  if type(rec) ~= "table" then return false end
-  return not rec.hidden_from_table and tostring(rec.state or "") ~= "ready"
-end
-
 function QueueView.clearable(row)
   local rec = row.rec
-  if row.kind ~= "record" or rec.network_job_id or rec._delete_operation_id or rec._cancel_operation_id
+  if row.kind ~= "record" or rec.network_job_id or rec.cleanup_input or rec._delete_operation_id or rec._cancel_operation_id
       or rec.create_outcome_uncertain or rec.remote_delete_uncertain or rec.cancel_outcome_uncertain
       or rec.cancel_reconcile_pending then return false end
   return rec.state == "canceled" or (rec.state == "ready" and rec.imported == true and rec.remote_removed == true)
@@ -4213,11 +4989,25 @@ function Submission.indicator(color, message)
 end
 
 function Submission.render_review(spec)
+  if spec.processing_mode == "free" then
+    ImGui.TextWrapped(ctx, t("Free · 0 paid credits. Keep MVSep open. Audio uploads automatically on your turn."))
+    Free.display_quota()
+  else
+    QueueView.red_notice(ctx, t("Paid · This job can spend your personal credits."))
+    if spec.estimated_credits then
+      local estimate = string.format(t("Estimated credits · %d"), spec.estimated_credits)
+      local note = spec.cached_pricing and t("Using cached prices. Refresh the catalog to check them.")
+        or t("MVSep determines the final charge.")
+      QueueView.red_notice(ctx, estimate .. "  " .. note)
+    else
+      QueueView.red_notice(ctx, t("Credit estimate unavailable. Refresh the catalog to check pricing."))
+    end
+  end
   ImGui.TextWrapped(ctx, string.format(t("Model: %s (%s)"), spec.model_name, spec.output_format_name))
   Submission.indicator("green", t("Source track") .. "  " .. spec.source_label)
   Submission.indicator("green", t("Source mute is off"))
-  Submission.indicator(spec.duration_color, string.format(t("Start %s   End %s   Duration %s"),
-    spec.start_label, spec.end_label, format_selection_duration(spec.duration)))
+  ImGui.TextWrapped(ctx, string.format(t("Start %s   End %s"), spec.start_label, spec.end_label))
+  Submission.indicator(spec.duration_color, string.format(t("Duration %s"), format_selection_duration(spec.duration)))
   local db = 20 * math.log(spec.gain, 10)
   local level = db < 0 and db > -0.05 and "<0 dB" or string.format("%.1f dB", db)
   Submission.indicator(spec.volume_color, string.format(t("Track volume: %s"), level))
@@ -4259,6 +5049,14 @@ function Submission.render_controls()
   Submission.render_picker()
   local input, reason = Submission.input()
   if not input then Submission.pending = nil end
+  if input and S.processing_mode == "free" and not Submission.pending then
+    local model = selected_model()
+    if model then
+      reason = Free.block({duration=input.duration, owner=Auth.current_user_id(), model_sep_type=model.sep_type,
+        output_format_name=S.output_format_name, field_values=MVSepModelOptions.free_values(model, S.model_field_values)})
+      if reason then input = nil end
+    end
+  end
   local popup = t("Confirm MVSep submission") .. "###mvsep_confirm_submission"
   if not input then ImGui.BeginDisabled(ctx, true) end
   if UI_button_clicked("queue_action_btn", t("Send for processing")) then
@@ -4284,9 +5082,23 @@ function Submission.render_controls()
       end
       ImGui.SetItemDefaultFocus(ctx)
       ImGui.SameLine(ctx)
-      if UI_button_clicked("confirm_submission", t("I confirm")) and Submission.confirm() then
-        ImGui.CloseCurrentPopup(ctx)
+      -- A neighboring job can change the quota during review. Keep the
+      -- dialog open until the count returns, then require an explicit click.
+      local q = Free.quota
+      local refreshing = Submission.pending and Submission.pending.processing_mode == "free"
+        and S.processing_mode == "free" and not Free.access_error()
+        and (not q or (Free.matches(q, Submission.pending) and not q.data and not q.error))
+      local paid = Submission.pending and Submission.pending.processing_mode == "paid"
+      if paid then
+        ImGui.PushStyleColor(ctx, ImGui.Col_Button, 0xAA2020FF)
+        ImGui.PushStyleColor(ctx, ImGui.Col_ButtonHovered, 0xC62828FF)
+        ImGui.PushStyleColor(ctx, ImGui.Col_ButtonActive, 0x871818FF)
       end
+      if refreshing then ImGui.BeginDisabled(ctx, true) end
+      local confirmed = UI_button_clicked("confirm_submission", t("I confirm"))
+      if refreshing then ImGui.EndDisabled(ctx) end
+      if paid then ImGui.PopStyleColor(ctx, 3) end
+      if confirmed and Submission.confirm() then ImGui.CloseCurrentPopup(ctx) end
     end
     ImGui.EndPopup(ctx)
   elseif not open then
@@ -4365,16 +5177,46 @@ local function render_queue_section()
         ImGui.TableSetColumnIndex(ctx, 5)
         ImGui.Text(ctx, "-")
       else
-        ImGui.TextWrapped(ctx, record_state_label(rec.state))
+        local state_label = record_state_label(rec.state)
+        if rec.state == "free_prepare" and rec.cancel_requested then state_label = t("canceling") end
+        if rec.ticket_state == "active" and (rec.state == "free_status" or rec.state == "free_wait")
+            and MVSepAPI.has_processing_started(rec.server_status) then state_label = t("Processing") end
+        ImGui.TextWrapped(ctx, state_label)
         ImGui.TableSetColumnIndex(ctx, 1)
         ImGui.TextWrapped(ctx, tostring(rec.label or ""))
+        if rec.selection_label then ImGui.TextWrapped(ctx, rec.selection_label) end
         ImGui.TableSetColumnIndex(ctx, 2)
-        ImGui.TextWrapped(ctx, tostring(rec.model_name or ""))
+        local mode = Free.mode_name(rec.processing_mode)
+        if rec.processing_mode == "free" then mode = mode .. " #" .. tostring(rec.id) end
+        ImGui.TextWrapped(ctx, mode .. " · " .. tostring(rec.model_name or ""))
         ImGui.TableSetColumnIndex(ctx, 3)
         ImGui.TextWrapped(ctx, record_progress_text(rec))
+        if rec.free_warning and rec.free_warning ~= rec.last_message then ImGui.TextWrapped(ctx, rec.free_warning) end
+        if rec.owner_warning and rec.owner_warning ~= rec.error_text and not Auth.same_owner(rec) then
+          ImGui.TextWrapped(ctx, rec.owner_warning)
+        end
+        if rec.failed_stage == "paid_unsent" then
+          QueueView.red_notice(ctx, t("Paid job not sent. Retry can spend your personal credits."))
+        end
+        if rec.download_warning then ImGui.TextWrapped(ctx, rec.download_warning) end
+        if rec.cleanup_input then ImGui.TextWrapped(ctx, t("Checking the temporary export before cleanup...")) end
+        if rec.cleanup_warning then ImGui.TextWrapped(ctx, rec.cleanup_warning) end
+        if rec.processing_mode == "free" and rec.state == "failed" and rec.ticket_id then
+          ImGui.TextWrapped(ctx, string.format(t("Free ticket %s"), rec.ticket_id))
+        end
         ImGui.TableSetColumnIndex(ctx, 4)
         ImGui.Text(ctx, rec.last_http_code and tostring(rec.last_http_code) or "-")
         ImGui.TableSetColumnIndex(ctx, 5)
+        if can_request_cancel(rec) then
+          if UI_button_clicked("cancel_remote_" .. tostring(rec.id), t("Cancel remote job"), nil, ctx) then
+            TelemetryBridge.button_clicked("cancel_remote_" .. tostring(rec.id), t("Cancel remote job"))
+            local ok_cancel, cancel_err = request_cancel_for_record(rec)
+            if not ok_cancel and cancel_err then
+              set_last_error(cancel_err)
+              push_warning_once(cancel_err)
+            end
+          end
+        end
         if can_retry_record(rec) then
           if UI_button_clicked("retry_" .. tostring(rec.id), t("Retry"), nil, ctx) then
             TelemetryBridge.button_clicked("retry_" .. tostring(rec.id), t("Retry"))
@@ -4384,18 +5226,8 @@ local function render_queue_section()
               push_warning_once(S.last_api_error)
             end
           end
+          Free.render_stop(rec)
         else
-          if can_request_cancel(rec) then
-            if UI_button_clicked("cancel_remote_" .. tostring(rec.id), t("Cancel remote job"), nil, ctx) then
-              TelemetryBridge.button_clicked("cancel_remote_" .. tostring(rec.id), t("Cancel remote job"))
-              local ok_cancel, cancel_err = request_cancel_for_record(rec)
-              if not ok_cancel and cancel_err then
-                set_last_error(cancel_err)
-                push_warning_once(cancel_err)
-              end
-            end
-            ImGui.SameLine(ctx)
-          end
           local add_disabled = rec.state ~= "ready" or rec.imported == true or not all_downloads_complete(rec)
           if add_disabled then ImGui.BeginDisabled(ctx, true) end
           if UI_button_clicked("add_to_project_" .. tostring(rec.id), t("Add to project"), nil, ctx) then
@@ -4459,7 +5291,7 @@ local function render_queue_section()
           end
           if redownload_disabled then ImGui.EndDisabled(ctx) end
 
-          if rec.job_hash and #(rec.downloads or {}) > 0 then
+          if (rec.job_hash or rec.ticket_id) and #(rec.downloads or {}) > 0 then
             local delete_disabled = rec.state ~= "ready"
               or rec.remote_removed == true
               or rec._delete_operation_id ~= nil
@@ -4716,6 +5548,7 @@ local function gui_loop()
   TelemetryBridge.safe_tick(now_t)
   Jobs.tick_all(now_t)
   tick_records(now_t)
+  Free.tick_quota(now_t)
   render_status_window()
 
   ImGui.SetNextWindowSize(ctx, 1180, 900, ImGui.Cond_FirstUseEver)
@@ -4726,6 +5559,7 @@ local function gui_loop()
     ImGui.PushFont(ctx, FONT, font_size)
 
     OfflineHelp.render_header()
+    Free.render_close_warning(ctx)
 
     if not S.show_status_window then
       render_status_panel(ctx, "_inline")
@@ -4742,7 +5576,7 @@ local function gui_loop()
     ImGui.End(ctx)
   end
 
-  if open then
+  if Free.keep_open(open) then
     r.defer(gui_loop)
   else
     TelemetryBridge.send_closed_event("window_closed")
@@ -4756,7 +5590,7 @@ load_auth_identity_on_startup()
 load_ui_state_on_startup()
 MVSepReaper.ensure_runtime_dirs(S.paths)
 load_remembered_model_options_on_startup()
-load_catalog_from_cache()
+load_catalog_from_cache(Backend.active_base_url())
 reconcile_selected_model()
 local startup_has_stored_login = Auth.load_stored_login()
 if startup_has_stored_login then

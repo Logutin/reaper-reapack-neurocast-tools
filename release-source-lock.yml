@@ -2,16 +2,20 @@ schema_version: 1
 package:
   display_name: Neurocast Tools
   slug: Neurocast_Tools
-  version: 0.1.13
+  version: 0.1.14
   inventory: release-manifest.yml
 tracked_lua:
   repository: https://github.com/Logutin/auphonic-mt
-  commit: 240a06d7feace02378f6b7f48d369dd75e453cac
-  count: 63
+  commit: 334b59a5592bfaa238366e9d4e95cb7ffdc588bf
+  count: 64
   policy: Changed/new Lua are byte-exact pinned source blobs; unchanged files preserve prior published bytes. Source
-    versions are independent of ReaPack 0.1.13.
+    versions are independent of ReaPack 0.1.14.
   byte_exact_changed_files:
   - scr/mvsep_tool.lua
+  - scr/modules-neurocast/mvsep_api.lua
+  - scr/modules-neurocast/mvsep_api_via_neurocast.lua
+  - scr/modules-neurocast/mvsep_fingerprint.lua
+  - scr/modules-neurocast/mvsep_model_options.lua
   - scr/modules-neurocast/mvsep_reaper.lua
   - scr/modules-neurocast/mvsep_tool_languages.lua
   historical_crlf_preserved_distribution_files:
@@ -22,7 +26,7 @@ tracked_lua:
   - Neurocast_Tools/modules-neurocast/prompts.lua
 tracked_assets:
   repository: https://github.com/Logutin/auphonic-mt
-  commit: 240a06d7feace02378f6b7f48d369dd75e453cac
+  commit: 334b59a5592bfaa238366e9d4e95cb7ffdc588bf
   policy: Six canonical Help manuals match pinned source blobs exactly. Original images preserved; missing new illustrations
     deferred by owner.
   files:
@@ -40,8 +44,8 @@ tracked_assets:
     sha256: bb83cb08fd58be760346ae7d6553d568286ebb9f1ca5b628a0e8de8d7e36b28f
   - source_path: scr/manuals/2026-10-28_mvsep_tool_manual_ru.html
     destination: Neurocast_Tools/manuals/2026-10-28_mvsep_tool_manual_ru.html
-    size_bytes: 58339
-    sha256: 09a6464fb7b4221300fdce3b81cd2c05503f8a6c19529a6b5a1ad04d6b47e27c
+    size_bytes: 81413
+    sha256: 9f15bac948f87fc83dfe2a3c0d952ab67e25b4fb0d5b1f14e622965f4bf7e363
   - source_path: scr/manuals/2026-10-28_neurocast_script_aligner_tool_manual_ru.html
     destination: Neurocast_Tools/manuals/2026-10-28_neurocast_script_aligner_tool_manual_ru.html
     size_bytes: 45505

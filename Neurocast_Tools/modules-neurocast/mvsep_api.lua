@@ -434,13 +434,14 @@ local function normalize_field(row_name, raw_field)
   end
 
   return {
+    id = raw_field.id,
     form_key = raw_field.name,
     option_index = parse_add_opt_index(raw_field.name),
     label = raw_field.text,
     server_key = raw_field.server_key,
     input_type = raw_field.input_type,
-    required = (raw_field.required == true),
-    default_key = raw_field.default_key == nil and nil or tostring(raw_field.default_key),
+    required = raw_field.required == true or raw_field.required == 1,
+    default_key = raw_field.default_key ~= nil and tostring(raw_field.default_key) or nil,
     options = options,
     conditions = type(raw_field.conditions) == "table" and raw_field.conditions or {},
     price_rules = type(raw_field.price_rules) == "table" and raw_field.price_rules or {},
@@ -501,7 +502,7 @@ local function normalize_algorithm(row)
     unsupported_reason = "Missing sep_type."
   elseif audio_widget ~= "single_upload" then
     unsupported_reason = "Unsupported in v1: requires " .. tostring(audio_widget ~= "" and audio_widget or "non-upload workflow") .. "."
-  elseif row.audio_upload_disabled == true then
+  elseif row.audio_upload_disabled == true or row.audio_upload_disabled == 1 then
     unsupported_reason = "Audio upload is disabled for this model."
   else
     supported_v1 = true
@@ -516,8 +517,8 @@ local function normalize_algorithm(row)
     audio_widget = row.audio_widget,
     orientation = row.orientation,
     order_id = row.order_id,
-    is_active = (row.is_active == true),
-    audio_upload_disabled = (row.audio_upload_disabled == true),
+    is_active = row.is_active == true or row.is_active == 1,
+    audio_upload_disabled = row.audio_upload_disabled == true or row.audio_upload_disabled == 1,
     price_coefficient = row.price_coefficient,
     usage = row.usage,
     rating = type(row.rating) == "table" and row.rating or nil,
@@ -782,9 +783,7 @@ function MVSepAPI.parse_create_job_body(body_txt)
   }
 end
 
-function MVSepAPI.parse_get_job_status_body(body_txt)
-  local decoded, decode_err = decode_json_object(body_txt)
-  if not decoded then return nil, decode_err, nil end
+local function parse_status(decoded)
   local data = type(decoded.data) == "table" and decoded.data or decoded
   local success = decoded.success == true or data.success == true
   local message = safe_text(data.message or decoded.message, 500)
@@ -811,6 +810,73 @@ function MVSepAPI.parse_get_job_status_body(body_txt)
     input_file = safe_text(data.input_file, 260),
     output_files = normalize_download_entries(data.files)
   }
+end
+
+function MVSepAPI.parse_get_job_status_body(body_txt)
+  local decoded, decode_err = decode_json_object(body_txt)
+  if not decoded then return nil, decode_err, nil end
+  return parse_status(decoded)
+end
+
+local function valid_counter(row)
+  return type(row) == "table" and valid_wallet_revision(row.available)
+    and valid_wallet_revision(row.max) and row.available <= row.max
+    and (row.nextRecoveryAt == nil or valid_wallet_revision(row.nextRecoveryAt)
+      and row.nextRecoveryAt > 0 and row.nextRecoveryAt < 253402300800000)
+end
+
+local function valid_keys(keys, options)
+  if type(keys) ~= "table" then return false end
+  local seen = {}
+  for i,key in pairs(keys) do
+    if type(i) ~= "number" or i < 1 or i > #keys or type(key) ~= "string"
+        or not key:match("^%d+/.+$") or seen[key] or (options and not options[key]) then return false end
+    seen[key] = true
+  end
+  return true
+end
+
+local function free_quota(row, reservation_error)
+  if type(row) ~= "table" or not valid_counter(row.global) or type(row.options) ~= "table"
+      or (not reservation_error and not valid_keys(row.optionKeys, row.options)) then return nil end
+  for k,counter in pairs(row.options) do
+    if type(k) ~= "string" or not valid_counter(counter) then return nil end
+  end
+  return {global=row.global, options=row.options, optionKeys=row.optionKeys}
+end
+
+function MVSepAPI.parse_free_quota(body)
+  local quota = free_quota(decode_json_object(body))
+  if not quota then return nil, "Invalid Free quota response." end
+  return quota
+end
+
+function MVSepAPI.valid_free_id(id)
+  return type(id) == "string" and #id == 36 and id:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x+$") ~= nil
+end
+
+local ticket_states = { queued=true, ready=true, uploading=true, dispatching=true, active=true,
+  done=true, failed=true, cancelled=true, expired=true, uncertain=true, rejected=true, deleted=true }
+
+function MVSepAPI.parse_free_receipt(body, expected_id)
+  local row = decode_json_object(body)
+  if not row or row.mode ~= "free" or not ticket_states[row.state] or not MVSepAPI.valid_free_id(row.id)
+      or (expected_id and expected_id ~= row.id) or not valid_keys(row.optionKeys)
+      or not valid_wallet_revision(row.createdAt) or not valid_wallet_revision(row.expiresAt)
+      or row.expiresAt <= row.createdAt or row.expiresAt >= 253402300800000
+      or (row.position ~= nil and (not valid_wallet_revision(row.position) or row.position < 1))
+      or (row.state == "ready" and (not valid_wallet_revision(row.uploadBy) or row.uploadBy > row.expiresAt
+        or row.uploadBy <= row.createdAt)) then
+    return nil, "Invalid Free ticket response."
+  end
+  local receipt = {id=row.id, state=row.state, mode=row.mode, optionKeys=row.optionKeys,
+    position=row.position, createdAt=row.createdAt, expiresAt=row.expiresAt, uploadBy=row.uploadBy,
+    reason=safe_text(row.reason, 500)}
+  if type(row.provider) == "table" then
+    receipt.provider = parse_status(row.provider)
+    receipt.refused = row.provider.success == false
+  end
+  return receipt
 end
 
 function MVSepAPI.parse_mutation_body(body_txt, operation)
@@ -862,6 +928,9 @@ function MVSepAPI.parse_standard_backend_error(body_txt, http_code, headers_txt)
       first_scalar(details, { "correlationId", "correlation_id", "requestId", "request_id" })
   }
 
+  if safe.code == "MVSEP_FREE_QUOTA_EXHAUSTED" and tonumber(http_code) == 429 then
+    safe.quota = free_quota(details.quota, true)
+  end
   if safe.correlation_id == nil and type(headers_txt) == "string" then
     safe.correlation_id = safe_text(
       headers_txt:match("[Xx]%-[Cc]orrelation%-[Ii][Dd]%s*:%s*([^\r\n]+)") or

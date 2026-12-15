@@ -123,6 +123,78 @@ function M.reconcile_model(model, remembered_values)
   return active, remembered
 end
 
+-- A hidden option may still be remembered for a later selection. The Free
+-- endpoint rejects controls disabled by the selected model's dependencies.
+function M.free_visible(model, field, values)
+  for _, condition in ipairs(field.conditions or {}) do
+    for _, parent in ipairs(model.fields) do
+      if parent.id and parent.id == condition.depends_on_field_id then
+        local value = values[parent.form_key] or parent.default_key
+        local matches = false
+        if type(condition.value_json) == "table" then
+          for _, item in ipairs(condition.value_json) do
+            if tostring(item) == tostring(value) then matches = true end
+          end
+          if matches ~= (condition.action == "show") then return false end
+        end
+      end
+    end
+  end
+  return true
+end
+
+function M.paid_option(field, value)
+  for _, rule in ipairs(field.price_rules or {}) do
+    if tostring(rule.option_key) == tostring(value) and rule.free_daily == 0 then return true end
+  end
+  return false
+end
+
+function M.free_values(model, values)
+  local result = {}
+  for _,field in ipairs(model.fields or {}) do
+    if M.free_visible(model, field, values) then
+      local value = values[field.form_key]
+      if value and tostring(value):find("%S") then result[field.form_key] = value end
+    end
+  end
+  return result
+end
+
+local function positive_number(raw)
+  local n = tonumber(raw)
+  if n and n > 0 and n < math.huge then return n end
+end
+
+-- Display only. https://de.mvsep.com/en/credits gives 25 credits for
+-- 6:20 at 4x, so retain fractional minutes until all multipliers apply.
+-- The current catalog supplies multiplier rules. Never guess a new rule.
+function M.estimated_paid_credits(model, values, duration)
+  local seconds = positive_number(duration)
+  local coefficient = positive_number(model and model.price_coefficient)
+  if not seconds or not coefficient then return nil end
+  local weighted_seconds = (seconds + 0.0) * coefficient
+  for _,field in ipairs(model.fields or {}) do
+    local key = tostring(values[field.form_key] or ""):match("^%s*(.-)%s*$")
+    if key ~= "" then
+      local applied = false
+      for _,rule in ipairs(field.price_rules or {}) do
+        if type(rule) ~= "table" or rule.option_key == nil then return nil end
+        if tostring(rule.option_key) == key then
+          local factor = positive_number(rule.value)
+          if applied or rule.mode ~= "multiplier" or not factor then return nil end
+          weighted_seconds = weighted_seconds * factor
+          applied = true
+        end
+      end
+    end
+  end
+  -- Subtracting two timeline offsets can put an exact minute a few
+  -- nanoseconds below the boundary. Keep this well below one sample.
+  local credits = math.tointeger(math.floor((weighted_seconds + 1e-8) / 60))
+  return credits and math.max(1, credits)
+end
+
 function M.copy_values(source)
   return copy_values(source)
 end
