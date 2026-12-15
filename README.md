@@ -1,8 +1,14 @@
 # Neurocast Tools
 
-**Neurocast Tools 0.1.13** is the December 10 limited-internal release for selected team members. The package requires REAPER 7.72+ and ReaImGui. Existing subscribers can update through **ReaPack → Synchronize packages**. [Team feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml)
+**Neurocast Tools 0.1.14** is the December 15 limited-internal release for selected team members. The package requires REAPER 7.72+ and ReaImGui. Existing subscribers can update through **ReaPack → Synchronize packages**. [Team feed](https://raw.githubusercontent.com/Logutin/reaper-reapack-neurocast-tools/main/index.xml)
 
-## Current release 0.1.13
+## Current release 0.1.14
+
+Open **mvsep_tool.lua** from Main actions. MVSep v0.3.4 starts in **Free** on each launch. Use **Refresh balance and Free quota** to check your balance and the team's remaining requests. You can queue several Free selections. Keep the tool open while the files wait on your computer, upload in turn and finish processing.
+
+Select **Paid** to run a separate job while Free requests wait. Review the estimated credits and click **Cancel** to leave without sending. [Russian Help in 0.1.14](https://github.com/Logutin/reaper-reapack-neurocast-tools/blob/2d57780367813143f70b2d93e97e697ec0761a74/Neurocast_Tools/manuals/2026-10-28_mvsep_tool_manual_ru.html) · [Verification and release record](docs/2026-12-15_package_0.1.14.md)
+
+## Previous release 0.1.13
 
 From Main actions, run the installed **mvsep_tool.lua**. Choose **Source track** in MVSep or select one track in REAPER and click **Use selected track as source**. **Send for processing** opens a review of that track and the time selection. **I confirm** starts rendering.
 

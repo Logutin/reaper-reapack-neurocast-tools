@@ -1,6 +1,8 @@
 # Distribution agent entry point
 
-Start with the [December 10 release record](docs/2026-12-10_package_0.1.13.md) and [source lock](release-source-lock.yml). Neurocast Tools 0.1.13 ships MVSep v0.2.6. The owner passed the packaged Windows check and the ordinary team feed and all 79 downloads passed delivery verification.
+Start with the [December 15 release record](docs/2026-12-15_package_0.1.14.md) and [source lock](release-source-lock.yml). Neurocast Tools 0.1.14 ships MVSep v0.3.4. The owner passed the packaged Windows check. The ordinary feed and all 80 downloads passed delivery verification.
+
+See the [December 10 release record](docs/2026-12-10_package_0.1.13.md) for the previous 0.1.13 package.
 
 The [0.1.12 release record](docs/2026-12-04_package_0.1.12.md) documents the previous MVSep balance and Help checks. The [December 1 record](docs/2026-12-01_package_0.1.11.md#paused-mvsep-work) documents the historical pause.
 

@@ -1,5 +1,7 @@
 # Neurocast-backend ReaPack release plan
 
+> **December 15, 2026.** [Limited-internal release 0.1.14](2026-12-15_package_0.1.14.md) includes MVSep v0.3.4 and the new local file verification module. The owner checked the installed Windows action, Russian Help and Free after reopening. The macOS checks were static.
+
 > **December 10, 2026.** Team package 0.1.13 with MVSep v0.2.6 was published at 17:41 Moscow time after the packaged Windows check. The ordinary feed and all 79 downloads passed verification. [Release record](2026-12-10_package_0.1.13.md)
 
 > **December 4, 2026.** The previous limited-internal package was [0.1.12 with MVSEP v0.2.3](2026-12-04_package_0.1.12.md). The owner accepted the packaged Windows balance and Russian Help checks.
